@@ -1,0 +1,4 @@
+module.exports = async (p, shot) => { const q = `for(const k of ['tip','fps']) document.getElementById(k).style.visibility='hidden'; const L=littleFish, go=(n)=>{for(let k=0;k<n;k++){L.step(.03);L.wake();}}, aim=(v)=>{const x=v.x-L.pos.x,y=v.y-L.pos.y,z=v.z-L.pos.z;L.look.yaw=L.look.sy=Math.atan2(-x,-z);L.look.pitch=L.look.sp=Math.atan2(y,Math.hypot(x,z));};`;
+  await shot('h1', `{${q} L.herdMode(); aim(L.W().school.front); L.look.yaw-=.3; go(20);}`);
+  const home = k => `{${q} L.herdMode(); const h=L.W().homes[${k}]; L.pos.copy(h.front).lerp(L.path[h.i-8],1.05); L.vel.set(0,0,0); go(30); aim(h.p.clone().setY(h.p.y+2.5)); go(${k === 1 ? 2 : 14});}`; await shot('h2', home(0)); await shot('h3', home(1)); await shot('h4', home(2));
+  await shot('h5', `{${q} L.herdMode(); L.warp(165); L.herd.next=99; go(30); L.herd.kids.forEach(k=>k.calm=0); L.herd.next=0; go(70);}`); await shot('h6', `{${q} const k=L.herd.lost[0]; if(k){ aim(k.p); go(1); aim(k.p); go(1);} }`); };

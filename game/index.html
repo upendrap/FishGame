@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Little fish, big sea</title>
+<meta name="claude:search" content="A first-person 3D swimming game in a vivid blue sea with sunbeams, shadows and textured coral. You are a tiny fish weaving through giant seagrass and a swim-through seashell, collecting coins, grabbing nitro and magnet power-ups, bouncing on jellyfish and finding hidden golden shells on the way to a coral gate. An underwater adventure for all ages, with an optional pencil-sketch look.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Titan+One&family=Patrick+Hand&family=Fredoka:wght@500;600&display=swap">
+<style>
+*{box-sizing:border-box;min-width:0}
+:root{--deep:#06345c;--foam:#f2fdff;--sun:#ffd23f;--coral:#ff5a5f}
+html,body{height:100%;margin:0;overflow:hidden;background:#0a86bd;color:var(--foam);color-scheme:dark;font:500 17px/1.45 Fredoka,"Trebuchet MS",sans-serif;user-select:none;-webkit-user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+h1,h2,.num{font-family:"Titan One",Fredoka,"Arial Black",sans-serif;font-weight:400}
+h1,h2{margin:0;line-height:1;text-shadow:0 4px 0 #06345c73}
+h1{font-size:clamp(40px,7.5vw,84px)}h2{font-size:clamp(34px,5vw,54px)}
+p{margin:0}[hidden]{display:none!important}
+button{font:600 18px Fredoka,"Trebuchet MS",sans-serif;min-height:48px;padding:10px 24px;border:0;border-radius:99px;cursor:pointer;color:var(--deep);background:var(--foam);box-shadow:0 5px 0 #06345c8c;transition:transform .1s}
+button:hover{transform:translateY(-2px)}button:active{transform:translateY(3px);box-shadow:0 2px 0 #06345c8c}
+button:focus-visible{outline:4px solid var(--sun);outline-offset:3px}
+button.go{background:var(--sun);font-size:24px;padding:14px 38px}
+button.go.alt{background:#ff8fa3}
+button.opt{background:#06345ccc;color:var(--foam);font-size:16px;padding:8px 18px;box-shadow:none}
+button.opt[aria-pressed=true]{background:var(--foam);color:var(--deep)}
+.screen{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:20px;padding:24px max(6vw,20px);overflow:auto;background:linear-gradient(90deg,#06345cc9 0,#06345c80 38%,#06345c00 68%)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.screen>p{max-width:30em;font-size:19px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0;font-size:16px}dt{color:var(--sun);font-weight:600}dd{margin:0}
+@media(min-width:721px){#keys:not([hidden]){grid-template-columns:auto auto auto auto;justify-content:start;column-gap:18px}}
+#hud{position:fixed;inset:0;pointer-events:none}
+.tl{position:absolute;top:16px;left:18px;display:flex;gap:18px;align-items:center}
+.num{font-size:32px;text-shadow:0 3px 0 #06345ca6}
+.tl span{display:flex;gap:8px;align-items:center}.tl svg{width:34px;height:34px;filter:drop-shadow(0 3px 0 #06345c80)}
+#time{position:absolute;top:16px;right:20px;font-size:26px}
+#trail{position:absolute;top:26px;left:50%;width:min(30vw,340px);height:12px;margin-left:calc(min(30vw,340px)/-2);border-radius:9px;background:#06345c8c}
+#trail i{position:absolute;top:-9px;width:36px;height:30px;margin-left:-18px}
+#trail b{position:absolute;inset:3px auto 3px 3px;border-radius:9px;background:var(--sun)}
+#dash{position:absolute;bottom:22px;left:50%;width:180px;margin-left:-90px;text-align:center;font-weight:600;font-size:15px;text-shadow:0 2px 3px #06345c}
+.bar{height:14px;border-radius:9px;background:#06345c8c;padding:3px;margin-top:4px}.bar i{display:block;height:100%;border-radius:9px;background:var(--foam)}
+#pow{position:absolute;bottom:84px;left:50%;width:240px;margin-left:-120px;text-align:center;font-size:24px}#pow .bar i{background:var(--c,var(--coral))}
+#msg{position:absolute;top:24%;left:0;right:0;text-align:center;font-size:clamp(28px,5vw,50px);opacity:0;transition:opacity .25s;padding:0 16px}
+#msg.on{opacity:1}
+#combo{position:absolute;top:58%;left:0;right:0;text-align:center;color:var(--sun);font-size:34px;opacity:0;transition:opacity .2s}
+#tip{position:absolute;bottom:130px;left:50%;transform:translateX(-50%);width:max-content;max-width:88vw;background:#06345cb8;padding:9px 20px;border-radius:24px;text-align:center}
+#fps{position:fixed;top:52px;right:20px;text-align:right;pointer-events:none;z-index:3;font-variant-numeric:tabular-nums;text-shadow:0 2px 3px #06345c;line-height:1.25}#fps b{display:block;font-size:20px}#fps span{font-size:13px}.sketch #fps{text-shadow:0 0 5px #fbfaf6,0 0 5px #fbfaf6}
+/* third person: keep the middle of the screen clear for the fish */
+.third #tip{bottom:auto;top:84px}.third #combo{top:38%}
+@media(pointer:fine){.third #dash{left:auto;right:24px;margin:0}.third #pow{left:auto;right:24px;bottom:78px;margin:0;width:180px}}
+#kids{position:absolute;top:50px;left:50%;transform:translateX(-50%);display:flex;gap:10px}#kids[hidden],#marks[hidden]{display:none}
+#kids span{position:relative;width:34px;height:25px;transition:opacity .3s}#kids svg{width:100%;height:100%;fill:var(--k);filter:drop-shadow(0 2px 2px #06345c99)}#kids i{position:absolute;right:-5px;bottom:-5px;font:700 14px Fredoka,sans-serif;color:#fff}
+#kids .lost svg{animation:bob .5s infinite alternate}#kids .lost i{background:#e0344a;border-radius:9px;padding:0 5px}#kids .home i,#kids .homing i{background:#1c9a55;border-radius:9px;padding:0 4px}@keyframes bob{to{transform:translateY(-5px)}}
+#marks div{position:absolute;left:0;top:0;display:flex;align-items:center;gap:6px;background:#06345ccc;border:3px solid var(--k);border-radius:20px;padding:3px 12px;font-size:16px;white-space:nowrap}#marks div[hidden]{display:none}#marks .lost{background:var(--k);color:#06243d;border-color:#fff;font-size:18px;z-index:1}#marks i{display:none;font-style:normal;line-height:1}#marks .off i{display:block}
+.sketch #marks div{background:#fffefbf2;color:#26262e}.third:has(#kids:not([hidden])) #tip{top:92px}
+#tDash{position:fixed;right:22px;bottom:26px;width:104px;height:104px;border-radius:50%;background:#ffd23fe0}
+#tPause{position:fixed;left:18px;bottom:26px}
+@media(pointer:coarse){#dash{width:130px;margin-left:-75px}}
+#load{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#0a86bd;gap:12px}
+.stat{display:flex;gap:28px;flex-wrap:wrap}.stat b{display:block}.stat .num{font-size:36px}
+/* sketch look: the menus and numbers become pencil on paper too */
+.sketch{--foam:#26262e;--deep:#26262e;--sun:#d98200;background:#fbfaf6;color-scheme:light;font-family:"Patrick Hand",Fredoka,"Comic Sans MS",cursive}
+.sketch :is(h1,h2,.num,button){font-family:"Patrick Hand",Fredoka,"Comic Sans MS",cursive;text-shadow:none}
+.sketch :is(h1,h2,#msg){font-weight:700}.sketch #combo,.sketch .num{text-shadow:0 0 6px #fbfaf6,0 0 6px #fbfaf6}
+.sketch .screen{background:linear-gradient(90deg,#fbfaf6fa 0,#fbfaf6e8 42%,#fbfaf600 66%)}
+.sketch button{background:#fffefb;border:2.5px solid #26262e;border-radius:22px 16px 24px 14px/16px 24px 14px 22px;box-shadow:3px 4px 0 #26262e38}
+.sketch button.go{background:#ffd76a}.sketch button.opt{color:#26262e;background:#fffefb}.sketch button.opt[aria-pressed=true]{background:#26262e;color:#fffefb}
+.sketch .tl span,.sketch #time{background:#fffefbe6;border:2.5px solid #26262e;border-radius:18px 14px 20px 12px;padding:0 12px 0 8px}.sketch #time{padding:0 12px}
+.sketch .tl svg,.sketch #trail svg{filter:none}.sketch #trail,.sketch .bar{background:#fffefb;box-shadow:0 0 0 2.5px #26262e}.sketch #trail b{background:#ffc845}.sketch .bar i{background:#26262e}.sketch #pow .bar i{background:var(--c)}
+.sketch #dash{text-shadow:0 0 5px #fbfaf6,0 0 5px #fbfaf6}.sketch #tip{background:#fffefbf2;border:2.5px solid #26262e}.sketch #tDash{background:#ffd76af0;border-radius:50%}
+@media(max-width:720px){#msg{top:33%}.screen>:first-child{margin-top:auto}.screen{justify-content:flex-start;background:linear-gradient(0deg,#06345ce0 0,#06345c99 50%,#06345c00 85%);padding-bottom:32px;gap:14px}.sketch .screen{background:linear-gradient(0deg,#fbfaf6f5 0,#fbfaf6d9 55%,#fbfaf600 88%)}#trail{top:66px}#kids{top:90px;gap:7px}.third:has(#kids:not([hidden])) #tip{top:128px}.num{font-size:26px}#time{font-size:22px}}
+@media(max-height:560px){.screen{gap:10px;justify-content:flex-start}h1{font-size:38px}}
+</style>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+</head><body>
+<canvas id="c"></canvas>
+<div id="hud" hidden>
+  <div class="tl"><span><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#ffb31a"/><circle cx="20" cy="20" r="14" fill="#ffd94f"/><path d="M20 9l3.3 7 7.7.9-5.700 5.200 1.500 7.600L20 26l-6.800 3.700 1.500-7.600L9 16.900l7.700-.9z" fill="#fff3b0"/></svg><b class="num" id="coins">0</b></span>
+  <span><svg viewBox="0 0 40 40"><path d="M20 35C8 30 2 20 6 11c3-6 8-5 14-5s11-1 14 5c4 9-2 19-14 24z" fill="#ffd94f"/><path d="M20 34V7M19 33L11 9M21 33l8-24M18 32L6 16M22 32l12-16" stroke="#d98a12" stroke-width="2" fill="none"/></svg><b class="num" id="shells">0/3</b></span></div>
+  <div id="trail"><b id="tb"></b><i id="ti"><svg viewBox="0 0 36 30"><path d="M12 15L1 6v18z" fill="#ffb02e"/><ellipse cx="21" cy="15" rx="14" ry="10" fill="#ff7a1a"/><path d="M17 5.500v19" stroke="#fff" stroke-width="4"/><circle cx="27" cy="12" r="3.500" fill="#fff"/><circle cx="28" cy="12" r="1.800" fill="#06345c"/></svg></i></div>
+  <div id="kids" hidden></div>
+  <div id="marks" hidden></div>
+  <div class="num" id="time">0:00</div>
+  <div class="num" id="msg" role="status"></div><div class="num" id="combo"></div>
+  <div id="tip"></div>
+  <div id="pow" class="num" hidden><span id="pn"></span><div class="bar"><i id="pb"></i></div></div>
+  <div id="dash">Dash<div class="bar"><i id="db"></i></div></div>
+</div>
+<div id="fps" hidden><b id="fn"></b><span id="fd"></span></div>
+<button id="tDash" hidden>Dash</button>
+<button id="tPause" class="opt" hidden>Pause</button>
+<section class="screen" id="menu" hidden>
+  <h1>Little fish,<br>big sea</h1>
+  <p>You're tiny. The sea is not. Dive in and race home through the giant seagrass, or take the school run and guide six little fish to their front doors.</p>
+  <div class="row"><button class="go" id="play">Dive in</button><button class="go alt" id="herd">School run</button></div>
+  <div class="row"><button class="opt" id="oTilt" hidden>Tilt to steer</button><button class="opt" id="oEasy">Easy swim</button><button class="opt" id="oCalm">Calm camera</button><button class="opt" id="oSound">Sound</button><button class="opt" id="oView">First-person view</button><button class="opt" id="oFish">Fisheye lens</button><button class="opt" id="oSketch">Sketch look</button><button class="opt" id="oGfx">Graphics: Auto</button><button class="opt" id="oFps">FPS counter</button></div>
+  <p id="oNote" role="status" hidden></p>
+  <dl id="fingers" hidden><dt>Drag</dt><dd>steer</dd><dt>Tilt</dt><dd>turn, dive and climb (turn it on above)</dd><dt>Dash</dt><dd>tap the yellow button</dd></dl>
+  <dl id="keys"><dt>Mouse</dt><dd>look and steer</dd><dt>W A S D</dt><dd>swim</dd><dt>Space / C</dt><dd>up / down</dd><dt>Shift or click</dt><dd>dash</dd><dt>V</dt><dd>switch between third and first person</dd><dt>G</dt><dd>fisheye lens on or off</dd><dt>F</dt><dd>show or hide the FPS counter</dd></dl>
+</section>
+<section class="screen" id="pause" hidden><h2>Taking a breather</h2><div class="row"><button class="go" id="resume">Keep swimming</button><button id="again1">Start over</button><button id="menu1">Main menu</button></div>
+  <div class="row"><button class="opt" id="pTilt" hidden>Tilt to steer</button><button class="opt" id="pEasy">Easy swim</button><button class="opt" id="pCalm">Calm camera</button><button class="opt" id="pSound">Sound</button><button class="opt" id="pView">First-person view</button><button class="opt" id="pFish">Fisheye lens</button><button class="opt" id="pSketch">Sketch look</button><button class="opt" id="pGfx">Graphics: Auto</button><button class="opt" id="pFps">FPS counter</button></div><p id="pNote" role="status" hidden></p><p id="optNote">Easy swim moves you forward by itself. Calm camera turns off the blur and speed zoom. Max graphics is for the strongest graphics cards; if it stutters, try Ultra.</p></section>
+<section class="screen" id="won" hidden><h2 id="wt">You made it home!</h2><div class="stat"><div id="wk" hidden><b>Little fish</b><span class="num" id="wkn"></span></div><div><b>Coins</b><span class="num" id="wc"></span></div><div><b>Golden shells</b><span class="num" id="ws"></span></div><div><b>Time</b><span class="num" id="wm"></span></div></div><p id="wp"></p><div class="row"><button class="go" id="again2">Swim again</button><button id="menu2">Main menu</button></div></section>
+<div id="load"><h2>Filling the sea</h2><p id="lt">Planting seagrass and waking up the crab</p></div>
+<script type="module" src="./game.js"></script>
+</body></html>
