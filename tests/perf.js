@@ -1,0 +1,4 @@
+// Work per frame at several spots, and what costs the most
+module.exports = async (p) => { console.log(JSON.stringify(await p.evaluate(() => { const g = WebGL2RenderingContext.prototype; let n; const by = {}; for (const [k, a, b] of [['drawElements', 1], ['drawArrays', 2], ['drawElementsInstanced', 1, 4], ['drawArraysInstanced', 2, 3]]) { const f = g[k]; g[k] = function (...x) { n.calls++; const t = x[a] / 3 * (b ? x[b] : 1); n.tris += t; const key = k[4] + x[a] / 3; by[key] = (by[key] || 0) + t; return f.apply(this, x); }; }
+  const out = [12, 150, 300, 440, 620, 800].map(i => { n = { at: i, calls: 0, tris: 0 }; littleFish.play(true); littleFish.warp(i); littleFish.step(.03); littleFish.draw(); n.tris = Math.round(n.tris / 1000) + 'k'; return n; });
+  return { out, top: Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => k + ' ' + Math.round(v / 6000) + 'k avg') }; }), null, 0)); };

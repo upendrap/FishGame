@@ -1,0 +1,6 @@
+// Same frame without and with contact shadows. LEVEL, SPOT
+module.exports = async (p) => { const L = +process.env.LEVEL, s = +process.env.SPOT; await p.setViewportSize({ width: 820, height: 477 }); await p.waitForTimeout(150);
+  await p.evaluate(([L, s]) => { littleFish.quality(L); littleFish.play(true); littleFish.warp(s); littleFish.look.pitch = littleFish.look.sp = -.3; littleFish.pos.y -= 1.2; document.body.insertAdjacentHTML('beforeend', '<style>#hud,#fps{display:none}</style>'); for (let k = 0; k < 4; k++) littleFish.step(.03); }, [L, s]);
+  for (const [n, off] of [['cOff', true], ['cOn', false]]) { await p.evaluate(o => { littleFish.post.noCon = o; littleFish.draw(); }, off); await p.screenshot({ path: `${process.argv[2]}/${n}${L}_${s}.png`, timeout: 60000 }); }
+  await p.evaluate(() => { const m = littleFish.post.mOut; m.fragmentShader = m.fragmentShader.replace('gl_FragColor=vec4(pow(c,vec3(1./2.2))*uFade,1.); }', 'gl_FragColor=vec4(vec3(texture2D(tAO,vUv).b),1.); }'); m.needsUpdate = true; littleFish.draw(); }); await p.screenshot({ path: `${process.argv[2]}/cRaw${L}_${s}.png`, timeout: 60000 });
+  console.log(L, s, 'gl error', await p.evaluate(() => littleFish.post.r.getContext().getError())); };

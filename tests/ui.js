@@ -1,0 +1,13 @@
+// FPS counter and graphics button, in the real loop, with a pretend RTX 5070 and GPU timer
+module.exports = async (p) => { const txt = () => p.evaluate(() => [document.getElementById('fps').hidden ? 'hidden' : document.getElementById('fps').innerText.replace(/\n/g, ' | '), document.getElementById('oGfx').textContent, document.getElementById('oFps').getAttribute('aria-pressed')]);
+  console.log('plain card', JSON.stringify(await txt())); await p.screenshot({ path: process.argv[2] + '/u1.png' });
+  await p.addInitScript(() => { const g = WebGL2RenderingContext.prototype, gp = g.getParameter, ge = g.getExtension, qp = g.getQueryParameter, b = g.beginQuery, e = g.endQuery; window.bad = 0; let open = 0;
+    g.getParameter = function (x) { return x === 37446 ? 'ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 (0x00002F04) Direct3D11 vs_5_0 ps_5_0, D3D11)' : x === 36795 ? false : gp.call(this, x); };
+    g.getExtension = function (n) { return n === 'EXT_disjoint_timer_query_webgl2' ? { TIME_ELAPSED_EXT: 35007, GPU_DISJOINT_EXT: 36795 } : ge.call(this, n); };
+    g.beginQuery = function (t, q) { if (t !== 35007) return b.call(this, t, q); if (open++) bad++; }; g.endQuery = function (t) { if (t !== 35007) return e.call(this, t); if (--open) bad++; }; g.getQueryParameter = function (q, k) { return k === this.QUERY_RESULT ? 8.4e6 : true; }; });
+  // detection first (one frame is enough), then the live loop on Auto, which this computer can keep up with
+  await p.reload(); await p.waitForFunction(() => window.littleFish?.s.state === 'menu'); console.log('5070 picks', (await txt())[1], await p.evaluate(() => littleFish.post.main.width + 'x' + littleFish.post.main.height + ' shadow ' + littleFish.post.shadow.width));
+  await p.evaluate(() => littleFish.quality(0)); await p.setViewportSize({ width: 200, height: 120 }); await p.goto(p.url().replace('?manual', '')); await p.waitForFunction(() => /GPU/.test(document.getElementById('fd').textContent), null, { timeout: 30000 });
+  console.log('live', JSON.stringify(await txt()), 'bad queries', await p.evaluate(() => bad)); await p.goto(p.url() + '?manual'); await p.waitForFunction(() => window.littleFish?.s.state === 'menu');
+  const click = id => p.evaluate(i => document.getElementById(i).click(), id), c = []; for (let i = 0; i < 3; i++) { await click('oGfx'); c.push((await txt())[1]); } console.log('cycle', c.join(', '));
+  await click('oGfx'); await p.keyboard.press('f'); console.log('F hides', JSON.stringify(await txt())); await p.goto(p.url().split('?')[0] + '?manual'); await p.waitForFunction(() => window.littleFish?.s.state === 'menu'); console.log('after reload', JSON.stringify(await txt())); };

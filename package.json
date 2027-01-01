@@ -1,0 +1,12 @@
+{
+  "name": "fishgame",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Little fish, big sea: a tiny fish gets home through giant seagrass",
+  "scripts": {
+    "start": "node play.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.50.0"
+  }
+}

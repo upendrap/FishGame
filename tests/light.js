@@ -1,0 +1,4 @@
+module.exports = async (p, shot) => { const at = (n, i, k) => shot(n, `littleFish.play(true); littleFish.warp(${i}); document.getElementById('msg').style.visibility='hidden'; document.getElementById('tip').style.visibility='hidden'; ${k || ''}; for(let k=0;k<4;k++) littleFish.step(.03)`);
+  await at('reef1', 125); await at('l150', 150); await at('j2', 640); await at('sunup', 300, 'littleFish.look.pitch=littleFish.look.sp=.45; littleFish.look.yaw=littleFish.look.sy=-.45');
+  await at('turtle', 200, `{const c=littleFish.W().turtles[0].g.position; littleFish.pos.set(c.x+4,c.y-2,c.z+9); littleFish.look.yaw=littleFish.look.sy=.4; littleFish.look.pitch=littleFish.look.sp=.2}`);
+  await shot('won', () => { littleFish.play(true); littleFish.warp(littleFish.s.END); littleFish.step(.05); for (let i = 0; i < 30; i++) littleFish.step(.05); }); };
