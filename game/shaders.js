@@ -1,5 +1,6 @@
 // All the "look" lives here: water colour, sunlight, caustics, light shafts, motion blur.
 import * as THREE from 'three';
+import { Rays } from './rays.js';
 
 export const SURF = 40; // height of the water surface
 
@@ -261,6 +262,22 @@ void main(){
   col*=exp(-dist*vec3(.017,.003,.001));
   col=mix(col,water(v),fogAmt(dist)); if(!(col.r+col.g+col.b<1e3)) col=water(v); col=clamp(col,0.,9.);
   gl_FragColor=vec4(col,clamp(uAlpha+fr*.5*(1.-uAlpha),0.,1.)*(1.-.5*uInk)); // solid things marked "ink" keep their colour in the sketch look
+  if(uLook>.5&&uAlpha>.99){ // normal look: alpha says how much of a mirror this is, for the traced reflections
+    float fz=pow(1.-max(dot(n,-v),0.),4.), m=clamp(uSpec,0.,1.)*(.05+.55*fz);
+    #ifdef GRASS
+      m=.10*fz; // leaves are waxy, not mirrors
+    #endif
+    #ifdef SAND
+      m=.20*fz;
+    #endif
+    #ifdef SHELL
+      m=gl_FrontFacing?.10+.4*fz:.10+.40*fz; // mother-of-pearl inside
+    #endif
+    #ifdef GOLD
+      m=.55+.3*fz;
+    #endif
+    gl_FragColor.a=1.-m;
+  }
 }`;
 
 export function mat(o = {}) {
@@ -289,7 +306,7 @@ export const domeMat = () => new THREE.ShaderMaterial({
 export const surfaceMat = () => new THREE.ShaderMaterial({
   side: THREE.DoubleSide, uniforms: { ...U },
   vertexShader: `varying vec3 vW; void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
-  fragmentShader: `${WATER} varying vec3 vW; uniform sampler2D uNoise;
+  fragmentShader: `${WATER} varying vec3 vW; uniform sampler2D uNoise; uniform float uLook;
   float hg(vec2 p){ return texture2D(uNoise,p*.011+uTime*.006).r*1.5+texture2D(uNoise,p.yx*.034-uTime*.011).r*.5+texture2D(uNoise,p*.1+uTime*.02).r*.1; }
   void main(){
     vec3 v=vW-cameraPosition; float d=length(v); v/=d;
@@ -300,7 +317,7 @@ export const surfaceMat = () => new THREE.ShaderMaterial({
     vec3 mir=water(reflect(v,-n))*1.25+vec3(.0,.05,.07);
     vec3 c=mix(mir,vec3(.42,.86,1.02),win);
     c+=pow(max(dot(rv,uSun),0.),24.)*vec3(.9,.95,.8)+pow(max(dot(rv,uSun),0.),160.)*vec3(5.,4.6,3.6);
-    gl_FragColor=vec4(mix(c,water(v),fogAmt(d*.75)),1.);
+    gl_FragColor=vec4(mix(c,water(v),fogAmt(d*.75)),1.-.9*(1.-win)*uLook);
   }`,
 });
 
@@ -380,6 +397,7 @@ export class Post {
     const WORLD = `uniform sampler2D tD; uniform mat4 uInv; uniform vec3 uCam;
       vec3 world(vec2 uv,float z){ vec4 p=uInv*vec4(vec3(uv,z)*2.-1.,1.); return p.xyz/p.w; }`;
 
+    this.WORLD = WORLD;
     // Sunlight diffusing through the water: march along each view ray and
     // gather light that came down through the rippling surface.
     this.mRays = pass({ ...U, ...V, uShade: { value: 1 }, uFine: { value: 1 }, uSteps: { value: 22 }, uAoN: { value: 9 }, uLodB: { value: 0 } }, `varying vec2 vUv; ${WATER} ${WORLD} uniform float uShade, uFine, uLodB; uniform int uSteps, uAoN; uniform sampler2D uSh; uniform mat4 uShM; uniform float uShOn;
@@ -453,7 +471,7 @@ export class Post {
     // Final image: motion blur + shafts + bloom + colour
     this.mOut = pass({
       ...V, tA: { value: this.main.texture }, tR: { value: this.rays.texture }, tB: { value: this.b1.texture }, uTime: U.uTime,
-      uPrev: { value: new THREE.Matrix4() }, uBlur: { value: 0 }, uBlurN: { value: 18 }, uKeep: { value: 3 }, tAO: { value: this.ao.texture }, uAOn: { value: 1 }, uAOpx: { value: new THREE.Vector2() }, uLines: { value: 0 }, uTexel: { value: new THREE.Vector2() }, uFade: { value: 1 }, uAsp: { value: 1 }, uSketch: { value: 0 }, uBoil: { value: 0 }, uH: { value: 720 }, uNoise: U.uNoise,
+      uPrev: { value: new THREE.Matrix4() }, uBlur: { value: 0 }, uBlurN: { value: 18 }, uKeep: { value: 3 }, tAO: { value: this.ao.texture }, uAOn: { value: 1 }, uAOpx: { value: new THREE.Vector2() }, uLines: { value: 0 }, uTexel: { value: new THREE.Vector2() }, uFade: { value: 1 }, uAsp: { value: 1 }, uSketch: { value: 0 }, uBoil: { value: 0 }, uH: { value: 720 }, uNoise: U.uNoise, uRT: { value: 0 }, tGI: { value: null }, tRF: { value: null }, uGIpx: { value: new THREE.Vector2() },
     }, `varying vec2 vUv; ${WORLD} uniform sampler2D tA,tR,tB; uniform mat4 uPrev; uniform float uBlur,uLines,uFade,uAsp,uTime; uniform vec2 uTexel;
       uniform float uSketch,uBoil,uH,uAOn,uKeep; uniform int uBlurN; uniform sampler2D tAO; uniform vec2 uAOpx;
       // Shade from HBAO, tinted by the surface itself: light bouncing in a red crease is red, not grey
@@ -461,6 +479,10 @@ export class Post {
         c*=mix(vec3(.34,.43,.54),vec3(1.),min(q/w,1.)); // sun blocked: only the sea's blue light is left
         float v=min(s/w,1.); v=mix(1.,v,exp(-max(d-8.,0.)*.020)); float l=max(c.r,max(c.g,c.b)); v=mix(v,1.,smoothstep(.9,3.,l)*.25); // direct sun fills some of it in
         vec3 b=clamp(c/(l+.25)*.75,0.,.62); return c*max(vec3(v),((v*(2.0404*b-.3324)-4.7951*b+.6417)*v+2.7552*b+.6903)*v); } uniform sampler2D uNoise;
+      // ray-traced reflections, then light bounced in from nearby things, tinted by the surface it lands on
+      uniform float uRT; uniform sampler2D tGI,tRF; uniform vec2 uGIpx;
+      vec3 traced(vec3 c,float d){ vec3 g=vec3(0.); float w=1e-4; for(int i=0;i<4;i++){ vec4 t=texture2D(tGI,vUv+(vec2(i&1,i>>1)-.5)*uGIpx); float k=exp(-abs(t.a-d)/(.06+d*.015))+1e-4; g+=t.rgb*k; w+=k; } g/=w;
+        float l=max(c.r,max(c.g,c.b)); vec3 b=c/(l+.16); c=max(c+b*g*uRT*(1.-smoothstep(.25,1.3,l)*.85),c*.5); vec4 f=texture2D(tRF,vUv); vec3 hue=c/max(max(c.r,max(c.g,c.b)),.02); return c*(1.-f.a)+f.rgb*mix(vec3(1.),hue*hue,.8); } // gold gives golden reflections
       // ---- pencil on paper ----
       float dist(vec2 uv){ return min(length(world(uv,texture2D(tD,uv).r)-uCam),110.); }
       float lum(vec2 uv){ float l=dot(texture2D(tA,uv).rgb,vec3(.3,.55,.15)); return l/(l+.35); }
@@ -507,7 +529,7 @@ export class Post {
           c=n>0.?a/n:texture2D(tA,vUv).rgb;
         } else c=texture2D(tA,vUv).rgb;
         vec4 r=vec4(0.); for(int x=-1;x<=1;x++) for(int y=-1;y<=1;y++) r+=texture2D(tR,vUv+vec2(x,y)*uTexel*1.2);
-        if(d>2.5){ c*=r.a/9.; if(uAOn>.5) c=shade(c,length(world(vUv,z)-uCam)); }
+        if(d>2.5){ c*=r.a/9.; if(uAOn>.5) c=shade(c,length(world(vUv,z)-uCam)); } if(uRT>0.) c=traced(c,length(world(vUv,z)-uCam));
         vec2 p=(vUv-.5)*vec2(uAsp,1.); float R=length(p), streak=0.;
         if(uLines>.001){ float a=atan(p.y,p.x)*26.; float id=floor(a); float f=fract(a)-.5;
           float h=hash(id+floor(uTime*14.)*7.); streak=smoothstep(.5*(h-.55),0.,abs(f))*step(.72,h)*smoothstep(.3,.85,R)*uLines; }
@@ -520,6 +542,10 @@ export class Post {
         c=clamp(c,0.,1.);
         gl_FragColor=vec4(pow(c,vec3(1./2.2))*uFade,1.); }`);
   }
+  // Ray tracing needs extra buffers, so it's only built the first time it's switched on
+  set rt(v) { if (!!v === !!this._rt) return; this._rt = !!v; if (v) { this.tr ??= new Rays(this, pass, this.WORLD); this.sizeRT(); } else if (this.tr) this.tr.size(8, 8, 0); }
+  get rt() { return !!this._rt; }
+  sizeRT() { if (!this._rt || !this.W) return; this.tr.size(this.W, this.H, this.level || 0); this.mOut.uniforms.uGIpx.value.set(1 / this.tr.gi.width, 1 / this.tr.gi.height); }
   // 0 = light enough for anything, 1 = Ultra, 2 = Max. Call size() afterwards.
   quality(l) {
     const max = this.r.capabilities.maxTextureSize, sh = Math.min(max, [2048, 4096, 8192][l]), ca = [512, 1024, 2048][l], an = Math.min([4, 16, 16][l], this.r.capabilities.getMaxAnisotropy());
@@ -538,7 +564,7 @@ export class Post {
     const q = (t, k) => t.setSize(Math.max(2, w / k | 0), Math.max(2, h / k | 0));
     const rk = this.raysK || 2.5; q(this.rays, rk); q(this.b1, 4); q(this.b2, 4);
     const ak = this.lite ? 2.5 : this.aoK || 2; q(this.ao, ak); q(this.ao2, ak); this.mAO.uniforms.uPx.value.set(1 / w, 1 / h); this.mAO.uniforms.uAsp.value = w / h; this.mOut.uniforms.uAOpx.value.set(1 / this.ao.width, 1 / this.ao.height);
-    this.mOut.uniforms.uTexel.value.set(rk / w, rk / h); this.mOut.uniforms.uAsp.value = w / h;
+    this.mOut.uniforms.uTexel.value.set(rk / w, rk / h); this.mOut.uniforms.uAsp.value = w / h; this.sizeRT();
   }
   // The plants' memory. A square map follows the player; each texel is a little
   // spring that swimmers push on. It leans away, lags, overshoots slightly and settles.
@@ -599,6 +625,7 @@ export class Post {
       this.mAO.uniforms.uVP.value.copy(vp); this.mAO.uniforms.uCon.value = this.noCon ? 0 : this.lite ? 6 : this.conN || 10; this.mAO.uniforms.uProj.value = cam.projectionMatrix.elements[5] * .5; this.go(this.mAO, this.ao);
       const b = this.mAOBlur.uniforms; b.tA.value = this.ao.texture; b.uD.value.set(1 / this.ao.width, 0); this.go(this.mAOBlur, this.ao2); b.tA.value = this.ao2.texture; b.uD.value.set(0, 1 / this.ao.height); this.go(this.mAOBlur, this.ao);
     }
+    o.uRT.value = 0; if (this._rt && !sketch) { const t = this.tr.render(vp); o.uRT.value = 1.6; o.tGI.value = t.gi; o.tRF.value = t.rf; }
     this.go(this.mBright, this.b1);
     for (let i = 0; i < 2; i++) {
       this.mBlur.uniforms.tA.value = this.b1.texture; this.mBlur.uniforms.uD.value.set((1 + i) / this.b1.width, 0); this.go(this.mBlur, this.b2);

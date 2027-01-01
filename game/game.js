@@ -91,18 +91,19 @@ const note = s => { for (const p of 'op') { $(p + 'Note').textContent = s; $(p +
 for (const p of 'op') $(p + 'Tilt').onclick = async () => { opt.tilt = !opt.tilt; setOpt(); if (!opt.tilt) { Tilt.stop(); return note(''); } note('Checking the motion sensor'); await Tilt.allow(); if (await tiltOn()) note('Tilt is on. Hold the phone comfortably, then start. Lock your screen rotation so the view stays put.'); };
 $('tPause').onclick = () => pause();
 const flipView = () => { opt.first = !opt.first; setOpt(); };
+const rtOn = () => !touch && (opt.rt ?? wanted() > 0), flipRT = () => { if (touch) return; opt.rt = !rtOn(); setOpt(); if (state === 'play') say(opt.rt ? 'Ray tracing on' : 'Ray tracing off', 1); };
 const flipFish = () => { opt.fisheye = !opt.fisheye; setOpt(); };
 const fpsOn = () => opt.fps ?? !touch, flipFps = () => { opt.fps = !fpsOn(); setOpt(); };
-function setOpt() { for (const p of 'op') { $(p + 'Tilt').hidden = !touch; $(p + 'Tilt').setAttribute('aria-pressed', !!opt.tilt); $(p + 'Easy').hidden = touch; $(p + 'Gfx').hidden = touch; $(p + 'Gfx').textContent = 'Graphics: ' + GFX[wanted()]; $(p + 'Gfx').setAttribute('aria-pressed', wanted() > 0); } $('fps').hidden = !fpsOn(); $('keys').hidden = touch; $('fingers').hidden = !touch; easy = opt.easy || touch; for (const [k, v] of [['Easy', opt.easy], ['Calm', opt.calm], ['Sound', opt.sound], ['Sketch', !!opt.sketch], ['Fps', fpsOn()], ['View', !!opt.first], ['Fish', !!opt.fisheye]]) for (const p of 'op') $(p + k).setAttribute('aria-pressed', v); document.body.classList.toggle('sketch', !!opt.sketch); document.body.classList.toggle('third', !opt.first); if (W) for (const j of W.jellies) j.m.material.depthWrite = !!opt.sketch; // gives the see-through jellies an outline to draw
+function setOpt() { for (const p of 'op') { $(p + 'Tilt').hidden = !touch; $(p + 'Tilt').setAttribute('aria-pressed', !!opt.tilt); $(p + 'Easy').hidden = touch; $(p + 'Gfx').hidden = $(p + 'Rt').hidden = touch; $(p + 'Gfx').textContent = 'Graphics: ' + GFX[wanted()]; $(p + 'Gfx').setAttribute('aria-pressed', wanted() > 0); } $('fps').hidden = !fpsOn(); $('keys').hidden = touch; $('fingers').hidden = !touch; easy = opt.easy || touch; for (const [k, v] of [['Easy', opt.easy], ['Calm', opt.calm], ['Sound', opt.sound], ['Sketch', !!opt.sketch], ['Fps', fpsOn()], ['View', !!opt.first], ['Fish', !!opt.fisheye], ['Rt', rtOn()]]) for (const p of 'op') $(p + k).setAttribute('aria-pressed', v); document.body.classList.toggle('sketch', !!opt.sketch); document.body.classList.toggle('third', !opt.first); if (W) for (const j of W.jellies) j.m.material.depthWrite = !!opt.sketch; // gives the see-through jellies an outline to draw
    A.enable(opt.sound); store.set('opt', opt); }
 for (const [k, v] of [['Easy', 'easy'], ['Calm', 'calm'], ['Sound', 'sound'], ['Sketch', 'sketch']]) for (const p of 'op') $(p + k).onclick = () => { opt[v] = !opt[v]; setOpt(); };
-for (const p of 'op') { $(p + 'Fps').onclick = flipFps; $(p + 'View').onclick = flipView; $(p + 'Fish').onclick = flipFish; $(p + 'Gfx').onclick = () => { opt.gfx = (wanted() + 1) % 3; setOpt(); quality(); }; }
+for (const p of 'op') { $(p + 'Fps').onclick = flipFps; $(p + 'View').onclick = flipView; $(p + 'Fish').onclick = flipFish; $(p + 'Rt').onclick = flipRT; $(p + 'Gfx').onclick = () => { opt.gfx = (wanted() + 1) % 3; setOpt(); quality(); }; }
 $('again1').onclick = $('again2').onclick = () => play(true);
 $('play').onclick = () => { mode = 'swim'; play(true); }; $('herd').onclick = () => { mode = 'herd'; play(true); }; $('menu1').onclick = $('menu2').onclick = () => { mode = 'swim'; reset(); show('menu'); $('play').focus(); }; $('resume').onclick = () => play(false);
 
 // ---------- input ----------
 const GAME = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyC', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
-addEventListener('keydown', e => { if (e.code === 'Escape' || e.code === 'KeyP') { if (state === 'play') pause(); else if (state === 'pause' && !e.repeat) play(false); return; } if (e.code === 'KeyF' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) return flipFps(); if (e.code === 'KeyV' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) return flipView(); if (e.code === 'KeyG' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) return flipFish(); if (state !== 'play' || e.ctrlKey || e.metaKey || !GAME.includes(e.code)) return; e.preventDefault(); if (!e.repeat && e.code.startsWith('Shift')) dash(); keys[e.code] = true; });
+addEventListener('keydown', e => { if (e.code === 'Escape' || e.code === 'KeyP') { if (state === 'play') pause(); else if (state === 'pause' && !e.repeat) play(false); return; } if (e.code === 'KeyR' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) return flipRT(); if (e.code === 'KeyF' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) return flipFps(); if (e.code === 'KeyV' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) return flipView(); if (e.code === 'KeyG' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) return flipFish(); if (state !== 'play' || e.ctrlKey || e.metaKey || !GAME.includes(e.code)) return; e.preventDefault(); if (!e.repeat && e.code.startsWith('Shift')) dash(); keys[e.code] = true; });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', pause); document.addEventListener('visibilitychange', () => document.hidden && pause());
 document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement) lockFail = false; if (!document.pointerLockElement && state === 'play' && !lockFail) pause(); });
@@ -289,7 +290,7 @@ function step(dt) {
 function draw() {
   wake();
   const inside = idx > TUBE.a + 6 && idx < TUBE.b - 6 && state !== 'menu' && near(pos).d < 9 ? .25 : 1; draw.s = (draw.s ?? 1) + (inside - (draw.s ?? 1)) * .06;
-  post.render(scene, cam, { keep: fins.visible || state !== 'play' && state !== 'pause' ? 3 : cam.position.distanceTo(pos) + 1, blur, lines: blur > .5 ? (blur - .5) * 1.1 : 0, shade: draw.s, sketch: opt.sketch, still: opt.calm, fisheye: opt.fisheye, back: tmp.copy(vel).multiplyScalar(.055) });
+  post.rt = rtOn(); post.render(scene, cam, { keep: fins.visible || state !== 'play' && state !== 'pause' ? 3 : cam.position.distanceTo(pos) + 1, blur, lines: blur > .5 ? (blur - .5) * 1.1 : 0, shade: draw.s, sketch: opt.sketch, still: opt.calm, fisheye: opt.fisheye, back: tmp.copy(vel).multiplyScalar(.055) });
 }
 // ---------- frame counter ----------
 // fps, the slowest recent moments, and how long the graphics card really needs per frame.
@@ -303,7 +304,7 @@ function count(now, raw) {
   if (raw > 0 && raw < 3) { frames.push(raw); if (frames.length > 600) frames.shift(); } if (!fpsOn() || now - fpsAt < 400) return; fpsAt = now;
   const last = (sec, a = []) => { let s = 0; for (let i = frames.length - 1; i >= 0 && s < sec; i--) { s += frames[i]; a.push(frames[i]); } return a; }, a = last(.5), b = last(4).sort((x, y) => y - x); if (!a.length) return;
   $('fn').textContent = Math.round(a.length / a.reduce((x, y) => x + y)) + ' fps';
-  $('fd').textContent = [`low ${Math.round(1 / b[Math.floor(b.length * .01)])}`, timer.ms ? `GPU ${timer.ms.toFixed(1)} ms` : '', `${post.main.width}×${post.main.height}`, GFX[level], gpuName()].filter(Boolean).join(' · ');
+  $('fd').textContent = [`low ${Math.round(1 / b[Math.floor(b.length * .01)])}`, timer.ms ? `GPU ${timer.ms.toFixed(1)} ms` : '', `${post.main.width}×${post.main.height}`, GFX[level] + (rtOn() && !opt.sketch ? ' + RT' : ''), gpuName()].filter(Boolean).join(' · ');
 }
 // On Auto, drop the resolution a little if this computer struggles
 let slow = 0, last = 0;

@@ -27,10 +27,15 @@ Then open http://localhost:8080. (Opening `game/index.html` directly won't work,
 | Shift or click | dash |
 | V | third or first person |
 | G | fisheye lens |
+| R | ray tracing |
 | F | FPS counter |
 | P or Esc | pause |
 
 On a phone, drag to steer, or turn on tilt steering.
+
+## Ray tracing
+
+Bounce light and reflections are traced in the shaders, through what's on screen, so they don't use a graphics card's ray-tracing cores or DLSS. Ray tracing starts switched on when Graphics is Ultra or Max. Press R to compare.
 
 ## Code
 
@@ -39,6 +44,7 @@ On a phone, drag to steer, or turn on tilt steering.
 | `game/game.js` | game loop, controls, physics, camera |
 | `game/world.js` | the sea: trail, plants, coral, houses, fish models |
 | `game/shaders.js` | water, light, shadows and screen effects |
+| `game/rays.js` | ray-traced bounce light and reflections |
 | `game/herd.js` | School run |
 | `game/pose.js` | waves, salute, thumbs up and wink |
 | `game/tilt.js`, `game/audio.js` | tilt steering, sound |
