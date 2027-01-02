@@ -1,0 +1,4 @@
+// God rays at a few spots. SPOTS="index:pitch ..." TAG=name LEVEL=0|1|2
+module.exports = async (p, shot) => { const big = +(process.env.LEVEL || 0) > 0; await p.setViewportSize(big ? { width: 410, height: 238 } : { width: 620, height: 360 }); if (big) { await p.evaluate(() => littleFish.quality(+1)); await p.keyboard.press('r'); } const tag = process.env.TAG || 'g';
+  for (const s of (process.env.SPOTS || '125:.1 600:.3 640').split(' ')) { const [i, a = 0] = s.split(':').map(Number);
+    await shot(`god_${tag}_${i}`, `{const L=littleFish; if(${+(process.env.LEVEL || 0)}!==L.post.level) L.quality(${+(process.env.LEVEL || 0)}); L.play(true); L.warp(${i}); for(let k=0;k<8;k++){L.step(.03);L.wake();} L.look.pitch=L.look.sp=${a}; L.step(.001); for(const k of ['msg','tip','fps']) document.getElementById(k).style.visibility='hidden';}`); } };
