@@ -37,6 +37,10 @@ On a phone, drag to steer, or turn on tilt steering.
 
 Bounce light and reflections are traced in the shaders, through what's on screen, so they don't use a graphics card's ray-tracing cores or DLSS. Ray tracing starts switched on when Graphics is Ultra or Max. Press R to compare.
 
+## Phones
+
+Phones and tablets get a lighter build automatically: simpler shapes, soft blob shadows instead of a shadow map, and fewer screen effects. It aims for 60 fps and lowers the detail if the phone can't keep up. In the code, look for `PHONE`.
+
 ## Code
 
 | File | What's in it |
@@ -59,4 +63,4 @@ mkdir shots
 node test.js shots bot
 ```
 
-`bot` plays the whole race. Swap it for any other name in `tests/`, such as `herd` for the School run. Some save pictures in `shots`.
+`bot` plays the whole race. Swap it for any other name in `tests/`, such as `herd` for the School run. Some save pictures in `shots`. `cost` times each step of a frame (`LEVEL=2 node test.js shots cost`).

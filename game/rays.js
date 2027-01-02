@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { U, SURF } from './shaders.js';
 
 const H = { type: THREE.HalfFloatType, depthBuffer: false };
-const TRACE = `uniform sampler2D tA; uniform mat4 uVP; uniform vec2 uPx; uniform float uFrame;
+const TRACE = `uniform sampler2D tA,tZ; uniform mat4 uVP; uniform vec2 uPx; uniform float uFrame;
   vec3 at(vec2 uv){ uv=(floor(uv/uPx)+.5)*uPx; return world(uv,texture2D(tD,uv).r)-uCam; }
   float ign(vec2 p){ return fract(52.9829*fract(dot(p,vec2(.06711,.00584)))); }
   vec3 normalAt(vec3 p){ vec3 r=at(vUv+vec2(uPx.x,0.))-p,l=p-at(vUv-vec2(uPx.x,0.)),u=at(vUv+vec2(0.,uPx.y))-p,d=p-at(vUv-vec2(0.,uPx.y));
@@ -15,9 +15,9 @@ const TRACE = `uniform sampler2D tA; uniform mat4 uVP; uniform vec2 uPx; uniform
   vec3 trace(vec3 o,vec3 d,float len,int N,float j){ float t0=0.;
     for(int i=0;i<N;i++){ float f=(float(i)+j+.15)/float(N), t=len*f*f; vec3 q=o+d*t; vec4 c=uVP*vec4(q+uCam,1.); vec2 uv=c.xy/c.w*.5+.5;
       if(c.w<=.1||uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.) return vec3(0.);
-      float Q=length(q), g=Q-length(at(uv));
-      if(g>.01+Q*.003&&g<.35+(t-t0)*1.3+Q*.015){ float a=t0,b=t;
-        for(int k=0;k<5;k++){ float m=(a+b)*.5; q=o+d*m; c=uVP*vec4(q+uCam,1.); uv=c.xy/c.w*.5+.5; if(length(q)>length(at(uv))) b=m; else a=m; }
+      float Q=length(q), g=Q-texture2D(tZ,uv).r;
+      if(g>.012+Q*.004&&g<.35+(t-t0)*1.3+Q*.015){ float a=t0,b=t;
+        for(int k=0;k<5;k++){ float m=(a+b)*.5; q=o+d*m; c=uVP*vec4(q+uCam,1.); uv=c.xy/c.w*.5+.5; if(length(q)>texture2D(tZ,uv).r) b=m; else a=m; }
         vec2 e=smoothstep(vec2(0.),vec2(.08),uv)*smoothstep(vec2(0.),vec2(.08),1.-uv); return vec3(uv,e.x*e.y*(1.-smoothstep(.75,1.,f))+1e-4); }
       t0=t; }
     return vec3(0.); }`;
@@ -25,8 +25,12 @@ const TRACE = `uniform sampler2D tA; uniform mat4 uVP; uniform vec2 uPx; uniform
 export class Rays {
   constructor(post, pass, WORLD) {
     this.p = post; const t = () => new THREE.WebGLRenderTarget(4, 4, H);
+    // How far away everything is, in a small picture of its own. Rays read this thousands of millions
+    // of times a second, and it's far quicker to read than the full-size depth.
+    this.z = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, format: THREE.RedFormat, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
     this.gi = t(); this.giH = [t(), t()]; this.giOut = [t(), t()]; this.rf = t(); this.rfH = [t(), t()];
-    const u = this.u = { ...post.view, tA: { value: post.main.texture }, uVP: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uFrame: { value: 0 }, uRays: { value: 4 }, uSteps: { value: 14 }, uMir: { value: 28 }, uTime: U.uTime, uNoise: U.uNoise };
+    const u = this.u = { ...post.view, tZ: { value: this.z.texture }, tA: { value: post.main.texture }, uVP: { value: new THREE.Matrix4() }, uPx: { value: new THREE.Vector2() }, uFrame: { value: 0 }, uRays: { value: 4 }, uSteps: { value: 14 }, uMir: { value: 28 }, uTime: U.uTime, uNoise: U.uNoise };
+    this.mZ = pass({ ...post.view, uPx: u.uPx }, `varying vec2 vUv; ${WORLD} uniform vec2 uPx; void main(){ vec2 uv=(floor(vUv/uPx)+.5)*uPx; gl_FragColor=vec4(length(world(uv,texture2D(tD,uv).r)-uCam),0.,0.,1.); }`);
     this.mGI = pass(u, `varying vec2 vUv; ${WORLD} ${TRACE} uniform int uRays,uSteps;
       void main(){ vec3 p=at(vUv); float D=length(p); gl_FragColor=vec4(0.,0.,0.,D); if(D<1.2||D>70.) return; vec3 n=normalAt(p); if(dot(n,n)<.5) return;
         vec3 s=vec3(0.), T=normalize(abs(n.y)<.9?cross(n,vec3(0.,1.,0.)):cross(n,vec3(1.,0.,0.))), B=cross(n,T), o=p+n*(.03+D*.004);
@@ -60,16 +64,18 @@ export class Rays {
     this.pv = new THREE.Matrix4(); this.pc = new THREE.Vector3(); this.fresh = true;
   }
   size(w, h, level) {
-    const g = [2.5, 2, 2][level], r = [2.5, 1.5, 1.25][level], f = (t, k) => t.setSize(Math.max(2, w / k | 0), Math.max(2, h / k | 0));
-    for (const t of [this.gi, ...this.giH, ...this.giOut]) f(t, g); for (const t of [this.rf, this.rfOut, ...this.rfH]) f(t, r);
-    this.u.uPx.value.set(1 / w, 1 / h); this.u.uRays.value = [2, 4, 6][level]; this.u.uSteps.value = [10, 14, 18][level]; this.u.uMir.value = [18, 32, 56][level]; this.fresh = true;
+    // Ultra and Max draw extra pixels that are averaged away, so trace for the pixels you see: reflections
+    // one ray per screen pixel, the softer bounce light a bit coarser
+    const g = [2.5, 2.25, 3][level], r = [2.5, 1.5, 2][level], f = (t, k) => t.setSize(Math.max(2, w / k | 0), Math.max(2, h / k | 0));
+    f(this.z, [2, 1.5, 2][level]); for (const t of [this.gi, ...this.giH, ...this.giOut]) f(t, g); for (const t of [this.rf, this.rfOut, ...this.rfH]) f(t, r);
+    this.u.uPx.value.set(1 / w, 1 / h); this.u.uRays.value = [2, 3, 4][level]; this.u.uSteps.value = [10, 14, 16][level]; this.u.uMir.value = [18, 32, 40][level]; this.fresh = true;
   }
   render(vp) {
     const p = this.p, u = this.u, a = this.uA, b = this.uB; u.uVP.value.copy(vp); u.uFrame.value = (u.uFrame.value + 1) % 64;
     if (this.pc.distanceTo(p.view.uCam.value) > 8) this.fresh = true; // jumped somewhere else
     a.uPV.value.copy(this.pv); a.uPC.value.copy(this.pc);
     const acc = (cur, H, k, dist) => { a.tC.value = cur.texture; a.tH.value = H[0].texture; a.uT.value.set(1 / cur.width, 1 / cur.height); a.uNew.value = this.fresh ? 1 : k; a.uDist.value = dist; p.go(this.mAcc, H[1]); H.reverse(); };
-    p.go(this.mGI, this.gi); acc(this.gi, this.giH, .09, 1); p.go(this.mRF, this.rf); acc(this.rf, this.rfH, .22, 0);
+    p.go(this.mZ, this.z); p.go(this.mGI, this.gi); acc(this.gi, this.giH, .09, 1); p.go(this.mRF, this.rf); acc(this.rf, this.rfH, .22, 0);
     const [x, y] = this.giOut; let src = this.giH[0]; for (const s of [1, 2.3]) { b.tA.value = src.texture; b.uD.value.set(s / x.width, 0); p.go(this.mBlur, x); b.tA.value = x.texture; b.uD.value.set(0, s / x.height); p.go(this.mBlur, y); src = y; }
     const q = this.mSoft.uniforms; q.tA.value = this.rfH[0].texture; q.uD.value.set(1 / this.rf.width, 1 / this.rf.height); p.go(this.mSoft, this.rfOut);
     this.pv.copy(vp); this.pc.copy(p.view.uCam.value); this.fresh = false; return { gi: y.texture, rf: this.rfOut.texture };

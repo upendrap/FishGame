@@ -1,7 +1,7 @@
 // Builds everything you can see: the swim path, seabed, seagrass, coral, shells and creatures.
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from './vendor/BufferGeometryUtils.js';
-import { mat, portalMat, surfaceMat, domeMat, SURF } from './shaders.js';
+import { mat, portalMat, surfaceMat, domeMat, SURF, PHONE, U } from './shaders.js';
 
 // ---------- small helpers ----------
 let seed = 7;
@@ -18,6 +18,7 @@ function noise(x, z) {
   const i = Math.floor(x), j = Math.floor(z), f = x - i, g = z - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g);
   return mix(mix(h(i, j), h(i + 1, j), u), mix(h(i, j + 1), h(i + 1, j + 1), u), v);
 }
+const pc = (full, light) => PHONE ? light : full; // how finely to build a shape on computers and on phones
 // Paint a geometry; col is a colour or a function (x,y,z) => colour
 function paint(g, col) {
   const p = g.attributes.position, a = new Float32Array(p.count * 3), c0 = typeof col === 'function' ? null : C(col);
@@ -142,15 +143,22 @@ export function build(scene) {
   const noShadow = o => (o.layers.set(1), o); // drawn, but casts no sun shadow
 
   const dome = add(new THREE.SphereGeometry(1, 48, 32), domeMat()); noShadow(dome).frustumCulled = false; dome.renderOrder = -10;
+  W.bits = []; W.trim = null;
   noShadow(add(new THREE.PlaneGeometry(700, 1000).rotateX(Math.PI / 2), surfaceMat(), 0, SURF, zBot / 2));
 
   // seabed
   {
-    const g = new THREE.PlaneGeometry(190, 800, 130, 420).rotateX(-Math.PI / 2).translate(0, 0, zBot / 2);
+    const g = new THREE.PlaneGeometry(190, 800, pc(130, 86), pc(420, 300)).rotateX(-Math.PI / 2).translate(0, 0, zBot / 2);
     warp(g, v => { v.y = ground(v.x, v.z); });
     const a = C('#dcb27e'), b = C('#c08a5e'), c = C('#74875a');
     paint(g, (x, y, z) => a.clone().lerp(b, noise(x * .06, z * .06)).lerp(c, sstep(14, 30, y) * .7));
-    noShadow(add(g, mat({ SAND: 1, rim: .05 }))).frustumCulled = false;
+    // cut into strips that share the same points, so sand behind you or out of sight is skipped
+    const sand = mat({ SAND: 1, rim: .05 }), ix = g.index.array, row = pc(130, 86) * 6, rows = pc(420, 300), step = rows / 20;
+    for (let r = 0; r < rows; r += step) {
+      const s = new THREE.BufferGeometry(); for (const k of Object.keys(g.attributes)) s.setAttribute(k, g.attributes[k]);
+      s.setIndex(new THREE.BufferAttribute(ix.slice(r * row, (r + step) * row), 1)); const z0 = zBot / 2 - 400 + r / rows * 800, z1 = z0 + step / rows * 800;
+      s.boundingBox = new THREE.Box3(V3(-95, -60, z0), V3(95, 60, z1)); s.boundingSphere = s.boundingBox.getBoundingSphere(new THREE.Sphere()); noShadow(add(s, sand)).matrixAutoUpdate = false;
+    }
   }
 
   // Scatter an instanced thing around the sea, in strips so unseen ones are skipped
@@ -162,13 +170,16 @@ export function build(scene) {
   W.homes = [['Pip', '#ffd23f', 140, -1, '#2f6fe8'], ['Ruby', '#ff5a6e', 330, 1, '#16b3a3'], ['Bubbles', '#4aa8ff', 400, -1, '#ff8a2a'], ['Finn', '#58d26a', 608, 1, '#d6489a'], ['Violet', '#a970ff', 772, -1, '#ffc21f'], ['Dot', '#ff8fd0', 895, 1, '#3aa655']].map(([name, color, i, side, bag]) => ({ name, color, i, bag, ...plot(i, side, 11, 5.5) }));
   const built = p => W.clear.some(c => Math.hypot(p.x - c.x, p.z - c.z) < c.r + (p.s?.x || 0));
   function scatter(geo, material, list, strip = 45) {
+    if (PHONE) strip = 30;
     list = list.filter(p => !built(p));
     geo = geo.index ? geo : mergeVertices(geo);
     const by = {}, made = []; for (const p of list) (by[Math.floor(p.z / strip)] ??= []).push(p);
     for (const l of Object.values(by)) {
       const m = new THREE.InstancedMesh(geo, material, l.length);
       l.forEach((p, i) => { const s = p.s; m.setMatrixAt(i, M.compose(V3(p.x, p.y, p.z), Q.setFromEuler(E.set(p.rx || 0, p.ry || 0, p.rz || 0)), typeof s === 'number' ? V3(s, s, s) : s)); m.setColorAt(i, p.c || C('#fff')); });
-      m.computeBoundingSphere(); m.boundingSphere.radius += 26; scene.add(m); made.push(m);
+      m.matrixAutoUpdate = false; if (!material.transparent) m.layers.enable(3); // layer 3: drawn in the depth-only pass too
+      m.computeBoundingSphere(); m.boundingSphere.radius += PHONE ? material.defines.GRASS ? 18 : 6 : 26; scene.add(m);
+      if (PHONE) { geo.boundingSphere ?? geo.computeBoundingSphere(); m.userData.small = !material.defines.GRASS && geo.boundingSphere.radius < 2.7; W.bits.push(m); } made.push(m);
     }
     return made;
   }
@@ -182,7 +193,7 @@ export function build(scene) {
 
   // seagrass
   {
-    const leaf = (a, b) => { const g = paint(surf((u, v) => V3((v - .5) * 2 * (.72 + .28 * sstep(0, .25, u)) * Math.sqrt(1 - Math.pow(u, 9) * .97), u, 0), a, b), '#ffffff'); return g.index ? g : mergeVertices(g); }, g = leaf(12, 2);
+    const leaf = (a, b) => { const g = paint(surf((u, v) => V3((v - .5) * 2 * (.72 + .28 * sstep(0, .25, u)) * Math.sqrt(1 - Math.pow(u, 9) * .97), u, 0), a, b), '#ffffff'); return g.index ? g : mergeVertices(g); }, g = leaf(pc(12, 8), 2);
     const cols = ['#2f7d3a', '#3f8f35', '#5c9a36', '#1f6b45', '#338048', '#6da53c'].map(C), odd = ['#7a4f5e', '#3f7a5c', '#7d9440'].map(C);
     const list = [];
     for (let k = 0; k < 5400; k++) {
@@ -202,8 +213,16 @@ export function build(scene) {
     for (const m of W.grass) m.count = Math.ceil(m.count * .76); // wide leaves need fewer of them, and the gaps let sunlight in
     // Ultra and Max: smoother leaves, a deeper jungle behind the trail and a carpet of
     // short grass. The trail itself stays as open as before, so you can still see ahead.
+    if (PHONE) { // 0 = normal, 1 = when the phone can't keep up: thinner grass and a shorter view
+      const all = W.grass.map(m => m.count); W.trim = k => { W.trimmed = k; U.uFog.value = k ? .0244 : .0181; W.far = k ? 78 : 105; W.grass.forEach((m, i) => { m.count = Math.ceil(all[i] * (k ? .34 : .55)); }); }; }
     const full = W.grass.map(m => m.count), geos = [g]; let more = null, fine = null;
+    // Leaves far away and leaves in the shadow map need fewer joints. Distance along the trail decides.
+    const all = () => more ? [...W.grass, ...more] : W.grass, light = PHONE ? leaf(5, 2) : g, strip = PHONE ? 30 : 40; let lv = 0;
+    W.lod = p => { for (const m of all()) { const d = Math.abs(m.boundingSphere.center.z - p.z) - strip / 2; m.userData.lod = m.geometry = d < 12 ? geos[lv] : d < 45 && lv ? geos[lv - 1] : light; } };
+    W.cast = on => { for (const m of all()) m.geometry = on ? light : m.userData.lod || geos[lv]; };
     W.detail = (l, thin) => {
+      lv = l; if (l) geos[l - 1] ??= leaf(...[[12, 2], [24, 4]][l - 1]);
+      if (PHONE) return W.trim(W.trimmed || 0);
       if (l === 0) geos[0] = thin ? g : fine ??= leaf(22, 2); // enough joints to bend neatly around the fish
       geos[l] ??= leaf(...[[12, 2], [24, 4], [40, 4]][l]);
       if (l && !more) {
@@ -223,15 +242,15 @@ export function build(scene) {
   {
     const H = 30, parts = [], leafC = (y0, k) => () => C(k ? '#8a8a35' : '#6f7f2e').multiplyScalar(.8 + .5 * y0 / H);
     const stem = y => V3(Math.sin(y * .22) * .7, y, Math.cos(y * .17) * .6);
-    parts.push(paint(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([0, 5, 10, 15, 20, 25, 30].map(stem)), 20, .26, 6), '#6b5a2a'));
-    for (let k = 0; k < 30; k++) { const y = 3 + k * .9, a = k * 2.4, o = stem(y), L = rnd(3.2, 5), dx = Math.cos(a), dz = Math.sin(a), wv = rnd(6); parts.push(paint(surf((u, v) => { const w = Math.sin(Math.pow(u, .7) * 3.05) * .55, r = u * L, e = (v - .5) * 2; return V3(o.x + dx * r - dz * e * w, o.y + u * 1.5 - u * u * 3.2 + Math.sin(u * 13 + wv + e) * .13 * Math.abs(e), o.z + dz * r + dx * e * w); }, 7, 2), leafC(y, k % 3 === 0))); if (k % 2) parts.push(ball(.2, '#a39a45', o.x + dx * .35, y, o.z + dz * .35, 1, 1.4, 1, 6)); }
+    parts.push(paint(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([0, 5, 10, 15, 20, 25, 30].map(stem)), pc(20, 10), .26, pc(6, 5)), '#6b5a2a'));
+    for (let k = 0; k < 30; k++) { const y = 3 + k * .9, a = k * 2.4, o = stem(y), L = rnd(3.2, 5), dx = Math.cos(a), dz = Math.sin(a), wv = rnd(6); parts.push(paint(surf((u, v) => { const w = Math.sin(Math.pow(u, .7) * 3.05) * .55, r = u * L, e = (v - .5) * 2; return V3(o.x + dx * r - dz * e * w, o.y + u * 1.5 - u * u * 3.2 + Math.sin(u * 13 + wv + e) * .13 * Math.abs(e), o.z + dz * r + dx * e * w); }, pc(7, 4), 2), leafC(y, k % 3 === 0))); if (k % 2) parts.push(ball(.2, '#a39a45', o.x + dx * .35, y, o.z + dz * .35, 1, 1.4, 1, 6)); }
     const kelp = [], fern = [];
     for (let k = 0; k < 130; k++) { const p = k < 60 ? spot(6.5, 12) : spot(11, 40); if (inTube(p.i, 8) && p.d < 18) continue; if (atGate(p) || p.d < 20 && rnd() < reef(p.i) * .8) continue; const y = ground(p.x, p.z) - .3; kelp.push({ x: p.x, y, z: p.z, s: Math.min(rnd(.8, 1.15), (SURF - 2 - y) / 31), ry: rnd(6.28), c: C('#fff').multiplyScalar(rnd(.8, 1.15)) }); }
     scatter(join(parts), mat({ SWAY: 1, h: H, double: 1, trans: .8, spec: .2, rim: .08, bump: .25 }), kelp);
     const fp = [];
     for (let f = 0; f < 9; f++) { const a = f * .698 + rnd(.3), L = rnd(3, 4.4), ca = Math.cos(a), sa = Math.sin(a), at = u => V3(ca * L * u * .85, L * (1.25 * u - .8 * u * u), sa * L * u * .85), pos = [];
       for (let k = 1; k < 15; k++) for (const s of [-1, 1]) { const u = k / 15, o = at(u), o2 = at(u + .05), w = Math.sin(Math.pow(u, .6) * 3.0) * 1.05, t = o.clone().add(V3(-sa * s * w + ca * .35, -.12 * w, ca * s * w + sa * .35)), m = o.clone().lerp(t, .45).add(V3(ca * .12, .1, sa * .12)); for (const q of [o, m, t, o, t, o2]) pos.push(q.x, q.y, q.z); }
-      const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); fg.computeVertexNormals(); fp.push(paint(fg, (x, y, z) => C('#3c7a34').lerp(C('#a3b845'), clamp(Math.hypot(x, z) / 4))), paint(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([0, .3, .6, .95].map(at)), 6, .05, 4), '#5d5a28')); }
+      const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); fg.computeVertexNormals(); fp.push(paint(fg, (x, y, z) => C('#3c7a34').lerp(C('#a3b845'), clamp(Math.hypot(x, z) / 4))), paint(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([0, .3, .6, .95].map(at)), pc(6, 4), .05, pc(4, 3)), '#5d5a28')); }
     for (let k = 0; k < 300; k++) { const p = k < 180 ? spot(3.8, 9) : spot(8, 28); if (inTube(p.i, 6) && p.d < 14) continue; if (atGate(p)) continue; fern.push({ x: p.x, y: ground(p.x, p.z) - .1, z: p.z, s: rnd(.55, 1.25), ry: rnd(6.28), c: C('#fff').multiplyScalar(rnd(.75, 1.15)) }); }
     scatter(join(fp), mat({ SWAY: 1, h: 4, double: 1, trans: .8, rim: .05 }), fern);
   }
@@ -240,36 +259,36 @@ export function build(scene) {
   const bright = ['#ff6a7c', '#ff8f4a', '#f5bd42', '#a866e6', '#ff78b4', '#e6433c', '#45c9ae', '#6a86f0'].map(C);
   const on = (p, sink = .2) => ({ ...p, y: ground(p.x, p.z) - sink, ry: rnd(6.28) });
   {
-    const tubes = []; for (let i = 0; i < 9; i++) { const a = i * 2.4, r = .18 + i * .1, h = 1.1 + rnd(1.7), R = .2 + rnd(.12); const pr = [[R * .7, 0], [R * .85, h * .5], [R * 1.25, h * .93], [R * 1.2, h], [R * .85, h * .97], [R * .7, h * .6]].map(q => new THREE.Vector2(...q)); tubes.push(paint(new THREE.LatheGeometry(pr, 12).rotateX(rnd(-.15, .15)).translate(Math.cos(a) * r, 0, Math.sin(a) * r), (x, y) => C('#8a8a9a').lerp(C('#ffffff'), clamp(y / h)))); }
-    const br = []; (function grow(p, dir, len, rad, dep) { const e = p.clone().addScaledVector(dir, len); const c = new THREE.CatmullRomCurve3([p, p.clone().lerp(e, .5).add(V3(rnd(-.06, .06), .05, rnd(-.06, .06))), e]); br.push(paint(new THREE.TubeGeometry(c, 1, rad, 5), dep > 2 ? '#a9a9b5' : '#e8e8f0'), ball(rad * 1.25, dep ? '#dcdce4' : '#ffffff', e.x, e.y, e.z, 1, 1, 1, dep ? 4 : 5)); if (dep) for (let i = 0; i < 3; i++) { const a = i * 2.1 + rnd(1); grow(e, dir.clone().multiplyScalar(.8).add(V3(Math.cos(a) * .7, .25, Math.sin(a) * .7)).normalize(), len * .74, rad * .74, dep - 1); } })(V3(0, 0, 0), V3(0, 1, 0), .9, .2, 3);
-    const brain = paint(warp(new THREE.SphereGeometry(1, 32, 20), v => { const s = Math.sin(v.x * 9 + Math.sin(v.z * 7) * 1.4) * Math.sin(v.y * 6 + v.z * 8 + Math.sin(v.x * 6)); v.multiplyScalar(1 + .06 * s); v.y *= .75; }), (x, y, z) => C('#8d8d99').lerp(C('#ffffff'), sstep(.85, 1.04, Math.hypot(x, y / .75, z))));
-    const fan = paint(surf((u, v) => { const a = (v - .5) * 2.5, r = u * (2 + .25 * Math.sin(v * 19)); return V3(Math.sin(a) * r, Math.cos(a) * r, .12 * Math.sin(v * 26) * u + .2 * Math.sin(u * 4)); }, 14, 60), (x, y) => C('#a0a0b0').lerp(C('#fff'), .5 + .5 * Math.sin(Math.hypot(x, y) * 9)));
+    const tubes = []; for (let i = 0; i < 9; i++) { const a = i * 2.4, r = .18 + i * .1, h = 1.1 + rnd(1.7), R = .2 + rnd(.12); const pr = [[R * .7, 0], [R * .85, h * .5], [R * 1.25, h * .93], [R * 1.2, h], [R * .85, h * .97], [R * .7, h * .6]].map(q => new THREE.Vector2(...q)); tubes.push(paint(new THREE.LatheGeometry(pr, pc(12, 7)).rotateX(rnd(-.15, .15)).translate(Math.cos(a) * r, 0, Math.sin(a) * r), (x, y) => C('#8a8a9a').lerp(C('#ffffff'), clamp(y / h)))); }
+    const br = []; (function grow(p, dir, len, rad, dep) { const e = p.clone().addScaledVector(dir, len); const c = new THREE.CatmullRomCurve3([p, p.clone().lerp(e, .5).add(V3(rnd(-.06, .06), .05, rnd(-.06, .06))), e]); br.push(paint(new THREE.TubeGeometry(c, 1, rad, pc(5, 4)), dep > 2 ? '#a9a9b5' : '#e8e8f0')); if (!PHONE || !dep) br.push(ball(rad * 1.25, dep ? '#dcdce4' : '#ffffff', e.x, e.y, e.z, 1, 1, 1, pc(dep ? 4 : 5, 4))); if (dep) for (let i = 0; i < 3; i++) { const a = i * 2.1 + rnd(1); grow(e, dir.clone().multiplyScalar(.8).add(V3(Math.cos(a) * .7, .25, Math.sin(a) * .7)).normalize(), len * .74, rad * .74, dep - 1); } })(V3(0, 0, 0), V3(0, 1, 0), .9, .2, 3);
+    const brain = paint(warp(new THREE.SphereGeometry(1, pc(32, 18), pc(20, 11)), v => { const s = Math.sin(v.x * 9 + Math.sin(v.z * 7) * 1.4) * Math.sin(v.y * 6 + v.z * 8 + Math.sin(v.x * 6)); v.multiplyScalar(1 + .06 * s); v.y *= .75; }), (x, y, z) => C('#8d8d99').lerp(C('#ffffff'), sstep(.85, 1.04, Math.hypot(x, y / .75, z))));
+    const fan = paint(surf((u, v) => { const a = (v - .5) * 2.5, r = u * (2 + .25 * Math.sin(v * 19)); return V3(Math.sin(a) * r, Math.cos(a) * r, .12 * Math.sin(v * 26) * u + .2 * Math.sin(u * 4)); }, pc(14, 6), pc(60, 26)), (x, y) => C('#a0a0b0').lerp(C('#fff'), .5 + .5 * Math.sin(Math.hypot(x, y) * 9)));
     const mk = (n, a, b, s1, s2) => { const l = []; for (let i = 0; i < n * 1.5; i++) { const p = i < n * .5 ? spot(a, b) : reefSpot(a, b * .75); if (inTube(p.i, 8) && p.d < 16) continue; const k = rnd(s1, s2) * mix(.75, 1.5, sstep(6, 22, p.d)); l.push({ ...on(p), s: k, c: pick(bright) }); } return l; };
     scatter(join(tubes), solid, mk(190, 6, 30, .8, 1.7));
     scatter(join(br), solid, mk(190, 6, 30, .8, 1.7));
     scatter(brain, solid, mk(130, 6, 32, .7, 2));
     // table coral
-    scatter(paint(surf((u, v) => { const a = v * 6.2832, r = u < .35 ? .22 + .1 * Math.cos(u * 9) : .2 + (u - .35) * 2.9 * (1 + .09 * Math.sin(a * 5) + .05 * Math.sin(a * 11)); return V3(Math.cos(a) * r, u < .35 ? u * 2.6 : .91 + Math.pow(u - .35, .6) * .42 + .05 * Math.sin(a * 7) * u, Math.sin(a) * r); }, 12, 44), (x, y, z) => C('#8f8a9c').lerp(C('#ffffff'), sstep(.6, 2, Math.hypot(x, z)))), mat({ double: 1, bump: 1, soft: .8, spec: .1 }), mk(70, 7.5, 30, .9, 1.9));
+    scatter(paint(surf((u, v) => { const a = v * 6.2832, r = u < .35 ? .22 + .1 * Math.cos(u * 9) : .2 + (u - .35) * 2.9 * (1 + .09 * Math.sin(a * 5) + .05 * Math.sin(a * 11)); return V3(Math.cos(a) * r, u < .35 ? u * 2.6 : .91 + Math.pow(u - .35, .6) * .42 + .05 * Math.sin(a * 7) * u, Math.sin(a) * r); }, pc(12, 8), pc(44, 22)), (x, y, z) => C('#8f8a9c').lerp(C('#ffffff'), sstep(.6, 2, Math.hypot(x, z)))), mat({ double: 1, bump: 1, soft: .8, spec: .1 }), mk(70, 7.5, 30, .9, 1.9));
     // lacy sea fans
     { const pos = []; (function br(x, y, a, L, w, d) { const X = x + Math.sin(a) * L, Y = y + Math.cos(a) * L, nx = Math.cos(a) * w, ny = -Math.sin(a) * w, z0 = .12 * Math.sin(x * 2), z1 = .12 * Math.sin(X * 2); pos.push(x - nx, y - ny, z0, x + nx, y + ny, z0, X + nx * .8, Y + ny * .8, z1, x - nx, y - ny, z0, X + nx * .8, Y + ny * .8, z1, X - nx * .8, Y - ny * .8, z1); if (d) { br(X, Y, a + rnd(.22, .5), L * .84, w * .78, d - 1); br(X, Y, a - rnd(.22, .5), L * .84, w * .78, d - 1); } })(0, 0, 0, .75, .075, 7);
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); scatter(paint(g, (x, y) => C('#8a7f96').lerp(C('#ffffff'), clamp(y / 3))), mat({ SWAY: 1, h: 3.5, double: 1, trans: 1, soft: .8 }), mk(120, 6.5, 26, .9, 1.8)); }
     // anemones: soft swaying tentacles with bright tips
     for (const [base, mid, tip, n] of [['#5a2f7a', '#c77be0', '#ffc2f0', 34], ['#1f5f52', '#6fcf8a', '#f4ffb0', 26], ['#8a3a2a', '#ff9a6a', '#ffe9b8', 26]]) {
-      const l = [], cb = C(base), cm2 = C(mid), ct = C(tip); for (let k = 0; k < 62; k++) { const a = k * 2.39996, r = Math.sqrt(k / 62), L = rnd(1.5, 2.3) * (1.1 - r * .25), b = V3(Math.cos(a) * r * 1.15, .55 - r * r * .35, Math.sin(a) * r * 1.15), d = V3(Math.cos(a) * r * .8, 1, Math.sin(a) * r * .8).normalize(), R = [.12, .11, .1, .1, .135, .07], U = [0, .3, .6, .84, .94, 1];
-        l.push(paint(surf((u, v) => { const i = Math.round(u * 5), t = v * 6.2832, rr = R[i]; u = U[i]; const o = b.clone().addScaledVector(d, u * L).add(V3(Math.cos(a) * u * u * r * .5, 0, Math.sin(a) * u * u * r * .5)); return o.add(V3(Math.cos(t) * rr, 0, Math.sin(t) * rr)); }, 5, 5), (x, y) => { const q = clamp((y - .2) / L); return cb.clone().lerp(cm2, sstep(0, .6, q)).lerp(ct, sstep(.68, .92, q)); })); }
-      l.push(paint(new THREE.CylinderGeometry(1.2, .8, .9, 20, 1).translate(0, .05, 0), base));
+      const l = [], cb = C(base), cm2 = C(mid), ct = C(tip); for (let k = 0; k < 62; k++) { const a = k * 2.39996, r = Math.sqrt(k / 62), L = rnd(1.5, 2.3) * (1.1 - r * .25), b = V3(Math.cos(a) * r * 1.15, .55 - r * r * .35, Math.sin(a) * r * 1.15), d = V3(Math.cos(a) * r * .8, 1, Math.sin(a) * r * .8).normalize(), R = PHONE ? [.17, .15, .18, .08] : [.12, .11, .1, .1, .135, .07], U = PHONE ? [0, .5, .9, 1] : [0, .3, .6, .84, .94, 1]; if (PHONE && k % 2) continue;
+        l.push(paint(surf((u, v) => { const i = Math.round(u * pc(5, 3)), t = v * 6.2832, rr = R[i]; u = U[i]; const o = b.clone().addScaledVector(d, u * L).add(V3(Math.cos(a) * u * u * r * .5, 0, Math.sin(a) * u * u * r * .5)); return o.add(V3(Math.cos(t) * rr, 0, Math.sin(t) * rr)); }, pc(5, 3), pc(5, 3)), (x, y) => { const q = clamp((y - .2) / L); return cb.clone().lerp(cm2, sstep(0, .6, q)).lerp(ct, sstep(.68, .92, q)); })); }
+      l.push(paint(new THREE.CylinderGeometry(1.2, .8, .9, pc(20, 12), 1).translate(0, .05, 0), base));
       const list = []; for (let i = 0; i < n * 1.7; i++) { const p = reefSpot(i < n * .8 ? 4.6 : 7, i < n * .8 ? 9 : 22); if (inTube(p.i, 8) && p.d < 16) continue; list.push({ ...on(p, 0), s: rnd(.75, 1.6), c: C('#fff').multiplyScalar(rnd(.85, 1.15)) }); }
       scatter(join(l), mat({ ANEM: 1, double: 1, soft: .7, trans: .5, glow: .05, rim: .2, spec: .25 }), list);
     }
     scatter(fan, mat({ double: 1, trans: .8, bump: .5, soft: .6 }), mk(60, 6, 30, .8, 1.7));
-    const st = warp(new THREE.ExtrudeGeometry(starShape(1, .45), { depth: .1, bevelEnabled: true, bevelSize: .16, bevelThickness: .14, bevelSegments: 2 }), v => { v.z += .25 * (1 - Math.min(1, Math.hypot(v.x, v.y))) * (v.z > .05 ? 1 : 0); }).rotateX(-Math.PI / 2);
+    const st = warp(new THREE.ExtrudeGeometry(starShape(1, .45), { depth: .1, bevelEnabled: true, bevelSize: .16, bevelThickness: .14, bevelSegments: pc(2, 1) }), v => { v.z += .25 * (1 - Math.min(1, Math.hypot(v.x, v.y))) * (v.z > .05 ? 1 : 0); }).rotateX(-Math.PI / 2);
     scatter(paint(st, '#fff'), solid, mk(110, 4, 20, .5, .9).map(p => ({ ...p, y: p.y + .25 })));
-    scatter(spiral(4, .45, .42, 1.5, '#fff1dc', '#ff9f7a', .45), glossy, mk(80, 4, 22, .5, 1).map(p => ({ ...p, y: p.y + .4, rx: 1.2 })));
-    const sc = scallop('#fff4e6', '#ffb3a7', .5); scatter(sc, mat({ double: 1, spec: .6 }), mk(100, 4, 20, .6, 1.2).map(p => ({ ...p, y: p.y + .22, rx: rnd(-.2, .25) })));
+    scatter(spiral(4, .45, .42, 1.5, '#fff1dc', '#ff9f7a', pc(.45, .36)), glossy, mk(80, 4, 22, .5, 1).map(p => ({ ...p, y: p.y + .4, rx: 1.2 })));
+    const sc = scallop('#fff4e6', '#ffb3a7', pc(.5, .4)); scatter(sc, mat({ double: 1, spec: .6 }), mk(100, 4, 20, .6, 1.2).map(p => ({ ...p, y: p.y + .22, rx: rnd(-.2, .25) })));
   }
   // rocks
   const rock = mat({ spec: .05, bump: 1.5, rim: .08 });
-  const rockG = (s => { seed = s; return paint(warp(new THREE.SphereGeometry(1, 30, 20), v => { const n = noise(v.x * 1.6 + 5, v.z * 1.6 + v.y * 2) * .5 + noise(v.x * 4, v.z * 4 + v.y * 5) * .14; v.multiplyScalar(.75 + n); v.y *= .9; }), (x, y, z) => C('#76796f').lerp(C('#a8987f'), noise(x * 2, z * 2 + y * 2)).lerp(C('#6f8f4c'), sstep(.5, .95, y) * .8)); })(99);
+  const rockG = (s => { seed = s; return paint(warp(new THREE.SphereGeometry(1, pc(30, 18), pc(20, 12)), v => { const n = noise(v.x * 1.6 + 5, v.z * 1.6 + v.y * 2) * .5 + noise(v.x * 4, v.z * 4 + v.y * 5) * .14; v.multiplyScalar(.75 + n); v.y *= .9; }), (x, y, z) => C('#76796f').lerp(C('#a8987f'), noise(x * 2, z * 2 + y * 2)).lerp(C('#6f8f4c'), sstep(.5, .95, y) * .8)); })(99);
   rockG.computeVertexNormals();
   {
     const l = []; for (let i = 0; i < 75; i++) { const p = spot(15, 46); if (inTube(p.i, 10) && p.d < 24) continue; const s = rnd(2, 5.5) * mix(.7, 1.3, sstep(15, 40, p.d)); const y = ground(p.x, p.z); l.push({ x: p.x, y, z: p.z, s: V3(s, s * rnd(.8, 1.7), s), ry: rnd(6.28), c: C('#fff').multiplyScalar(rnd(.8, 1.1)) }); W.solids.push({ p: V3(p.x, y, p.z), r: s * .98 }); }
@@ -283,7 +302,7 @@ export function build(scene) {
     const b = []; for (let k = 1; k < 12; k++) { const a = k / 12 * Math.PI, p = q.clone().addScaledVector(side, Math.cos(a) * 16).addScaledVector(t, rnd(-1, 1)); p.y = q.y - 7 + Math.sin(a) * 20.5; b.push({ x: p.x, y: p.y, z: p.z, s: rnd(1, 1.8), ry: rnd(6), rz: Math.cos(a) * -1, c: pick(bright) }); }
     scatter(fishTailCoral(), solid, b);
   }
-  function fishTailCoral() { const l = []; for (let i = 0; i < 7; i++) { const a = i * .9; l.push(paint(new THREE.CapsuleGeometry(.16, .9, 4, 8).translate(0, .5, 0).rotateZ(.5 * Math.cos(a)).rotateX(.5 * Math.sin(a)), (x, y) => C('#b5b5c5').lerp(C('#fff'), clamp(y)))); } return join(l); }
+  function fishTailCoral() { const l = []; for (let i = 0; i < 7; i++) { const a = i * .9; l.push(paint(new THREE.CapsuleGeometry(.16, .9, pc(4, 2), pc(8, 5)).translate(0, .5, 0).rotateZ(.5 * Math.cos(a)).rotateX(.5 * Math.sin(a)), (x, y) => C('#b5b5c5').lerp(C('#fff'), clamp(y)))); } return join(l); }
 
   // the giant swim-through shell
   {
@@ -293,7 +312,7 @@ export function build(scene) {
     const arr = new Float32Array(g.attributes.position.count * 3);
     for (let i = 0; i <= 340; i++) for (let j = 0; j <= 90; j++) { const u = i / 340, e = Math.max(sstep(.045, 0, u), sstep(.955, 1, u)); const s = .5 + .5 * Math.sin(u * 60 + Math.sin(j / 90 * 6.283 * 3) * 1.1); const c = cA.clone().lerp(cB, s > .5 ? .95 : .08).lerp(cP, e); arr.set([c.r, c.g, c.b], (i * 91 + j) * 3); }
     g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-    noShadow(add(g, mat({ SHELL: 1, double: 1, spec: .5, rim: .3, bump: .1 }))).frustumCulled = false;
+    noShadow(add(g, mat({ SHELL: 1, double: 1, spec: .5, rim: .3, bump: .1 })));
     // the tall spire on top, so it reads as a seashell from afar
     const m = Math.round(TUBE.a + n * .36), p = path[m];
     const sp = noShadow(add(spiral(4.5, 5, 4.8, 11, '#fff0d6', '#e58a68'), mat({ double: 1, spec: .5, rim: .3, bump: .35 }), p.x, p.y + 12.2, p.z)); sp.rotation.set(-.1, .4, .12);
@@ -315,9 +334,9 @@ export function build(scene) {
     const spots = [[-72, 3, 1], [-112, -4, -3], [-140, 4, 2], [-290, -3, 1], [-312, 4, -2], [-335, -4, 3], [-378, 3, -2], [-392, -4, 2], [-418, 4, 0]];
     spots.forEach(([z, off, dy], k) => {
       const [a, b] = cols[k % 3], ca = C(a), cb = C(b), l = [];
-      for (const [R, hh, dim] of [[1.6, 1.45, 1], [1.15, .95, .8]]) l.push(paint(surf((u, v) => { const t = v * 6.2832, th = u * 1.9, lob = 1 + .045 * Math.cos(t * 16) * u * u; return V3(Math.cos(t) * Math.sin(th) * R * lob, Math.cos(th) * hh + .05 * Math.cos(t * 16) * u * u, Math.sin(t) * Math.sin(th) * R * lob); }, 22, 64), (x, y, z) => { const t = Math.atan2(z, x), r = Math.hypot(x, z) / R; return ca.clone().lerp(cb, clamp(.55 * sstep(.75, 1, Math.cos(t * 16)) * r + .8 * sstep(.86, 1, r) * sstep(.5, -.1, y) + .5 * sstep(.35, .1, r))).multiplyScalar(dim); }));
-      for (let j = 0; j < 5; j++) { const r = j * 1.2566, L = rnd(2.8, 4); l.push(paint(surf((u, v) => { const e = v - .5, wv = Math.sin(u * 22 + j) * .3 * Math.abs(e) * 2; return V3(Math.cos(r) * (.35 + wv * .6) - Math.sin(r) * e * .75 * (1 - u * .7), -.1 - u * L, Math.sin(r) * (.35 + wv * .6) + Math.cos(r) * e * .75 * (1 - u * .7)); }, 34, 4), b)); }
-      for (let j = 0; j < 16; j++) { const r = j * .3927, L = rnd(3, 5); l.push(paint(new THREE.CylinderGeometry(.028, .008, L, 4, 10).translate(Math.cos(r) * 1.45, -L / 2 + .1, Math.sin(r) * 1.45), a)); }
+      for (const [R, hh, dim] of [[1.6, 1.45, 1], [1.15, .95, .8]]) l.push(paint(surf((u, v) => { const t = v * 6.2832, th = u * 1.9, lob = 1 + .045 * Math.cos(t * 16) * u * u; return V3(Math.cos(t) * Math.sin(th) * R * lob, Math.cos(th) * hh + .05 * Math.cos(t * 16) * u * u, Math.sin(t) * Math.sin(th) * R * lob); }, pc(22, 10), pc(64, 34)), (x, y, z) => { const t = Math.atan2(z, x), r = Math.hypot(x, z) / R; return ca.clone().lerp(cb, clamp(.55 * sstep(.75, 1, Math.cos(t * 16)) * r + .8 * sstep(.86, 1, r) * sstep(.5, -.1, y) + .5 * sstep(.35, .1, r))).multiplyScalar(dim); }));
+      for (let j = 0; j < 5; j++) { const r = j * 1.2566, L = rnd(2.8, 4); l.push(paint(surf((u, v) => { const e = v - .5, wv = Math.sin(u * 22 + j) * .3 * Math.abs(e) * 2; return V3(Math.cos(r) * (.35 + wv * .6) - Math.sin(r) * e * .75 * (1 - u * .7), -.1 - u * L, Math.sin(r) * (.35 + wv * .6) + Math.cos(r) * e * .75 * (1 - u * .7)); }, pc(34, 14), pc(4, 2)), b)); }
+      for (let j = 0; j < 16; j++) { const r = j * .3927, L = rnd(3, 5); l.push(paint(new THREE.CylinderGeometry(.028, .008, L, pc(4, 3), pc(10, 5)).translate(Math.cos(r) * 1.45, -L / 2 + .1, Math.sin(r) * 1.45), a)); }
       const i = inv(z), t = tangent(i), q = path[i], m = add(join(l), mat({ JELLY: 1, double: 1, glass: 1, alpha: .42, rim: 1.3, glow: .45, trans: 1.2, soft: .8, spec: .6 }), q.x - t.z * off, q.y + Math.max(dy, 1), q.z + t.x * off);
       m.rotation.y = Math.atan2(t.x, t.z) + Math.PI; W.jellies.push({ m, base: m.position.clone(), ph: k * 1.7, sq: 0 });
     });
@@ -355,7 +374,7 @@ export function build(scene) {
     const kinds = [['#ffd23f', '#fff6c9', '#ff9f1c'], ['#3fa7ff', '#d6f0ff', '#ffe14d', '#ffffff'], ['#ff6fa3', '#ffe1ec', '#a94dff'], ['#8be04e', '#f4ffd1', '#20b38a', '#ffffff']];
     const wag = mat({ WAG: 1, double: 1, spec: .6, rim: .3, soft: .5, trans: .5, wag: 10 });
     [-24, -84, -125, -165, -285, -325, -370, -410, -445].forEach((z, k) => {
-      const i = inv(z), q = path[i], n = 16, m = new THREE.InstancedMesh(fishGeo(kinds[k % 4][0], kinds[k % 4][1], kinds[k % 4][2], kinds[k % 4][3], .4), wag, n); m.frustumCulled = false; scene.add(m); m.material.side = THREE.DoubleSide;
+      const i = inv(z), q = path[i], n = 16, m = new THREE.InstancedMesh(fishGeo(kinds[k % 4][0], kinds[k % 4][1], kinds[k % 4][2], kinds[k % 4][3], pc(.4, .3)), wag, n); m.frustumCulled = false; scene.add(m); m.material.side = THREE.DoubleSide;
       const c = V3(q.x + (k % 2 ? -1 : 1) * 13, q.y + 4 + (k % 3) * 2, q.z);
       W.schools.push({ m, c, dir: k % 2 ? 1 : -1, f: Array.from({ length: n }, () => ({ a: rnd(-.9, .9), r: rnd(7, 11), y: rnd(-2.4, 2.4), s: rnd(.45, .8), push: V3(0, 0, 0) })), sp: rnd(.28, .42), R: 1 });
     });
@@ -413,11 +432,11 @@ export function build(scene) {
     kinds.forEach(([lo, mid, lip], kind) => {
       const parts = [], a = C(lo), b = C(mid), c = C(lip), dark = a.clone().multiplyScalar(.28);
       for (let i = 0; i < 8; i++) {
-        const an = i * 2.4 + kind, r0 = .35 + i * .17, h = H * (i === 0 ? 1 : rnd(.35, .9)), R = rnd(.3, .46), lean = rnd(.05, .13), ph = rnd(6), n = 16;
+        const an = i * 2.4 + kind, r0 = .35 + i * .17, h = H * (i === 0 ? 1 : rnd(.35, .9)), R = rnd(.3, .46), lean = rnd(.05, .13), ph = rnd(6), n = pc(16, 7), vs = pc(15, 7);
         // outside from root to lip, then back down the inside
         const prof = []; for (let k = 0; k <= n; k++) { const u = k / n; prof.push([R * (.62 + .3 * u + .55 * sstep(.86, 1, u) + .05 * Math.sin(u * h * 2.6)), u * h, 0]); } prof.push([R * 1.28, h + .05, 0], [R * .98, h - .12, 1], [R * .7, h - .9, 1], [R * .55, h - 2.2, 1]);
-        const g = surf((u, v) => { const [r, y, ins] = prof[Math.round(u * (prof.length - 1))], t = v * 6.28318, rr = r * (1 + (ins ? 0 : .07 * Math.cos(t * 5))); const off = r0 + y * lean + Math.sin(y * .45 + ph) * .28 * (y / H); return V3(Math.cos(an) * off + Math.cos(t) * rr, y, Math.sin(an) * off + Math.sin(t) * rr); }, prof.length - 1, 15);
-        const col = g.attributes.position, arr = new Float32Array(col.count * 3), row = 16; for (let q = 0; q < col.count; q++) { const k = Math.floor(q / row), [, y, ins] = prof[Math.min(k, prof.length - 1)], u = y / h, x = ins ? dark.clone().lerp(b, sstep(h - .9, h, y) * .6) : a.clone().lerp(b, sstep(0, .75, u)).lerp(c, sstep(.9, 1, u)).multiplyScalar(.86 + .14 * Math.sin(y * 2.6)); arr.set([x.r, x.g, x.b], q * 3); }
+        const g = surf((u, v) => { const [r, y, ins] = prof[Math.round(u * (prof.length - 1))], t = v * 6.28318, rr = r * (1 + (ins || PHONE ? 0 : .07 * Math.cos(t * 5))); const off = r0 + y * lean + Math.sin(y * .45 + ph) * .28 * (y / H); return V3(Math.cos(an) * off + Math.cos(t) * rr, y, Math.sin(an) * off + Math.sin(t) * rr); }, prof.length - 1, vs);
+        const col = g.attributes.position, arr = new Float32Array(col.count * 3), row = vs + 1; for (let q = 0; q < col.count; q++) { const k = Math.floor(q / row), [, y, ins] = prof[Math.min(k, prof.length - 1)], u = y / h, x = ins ? dark.clone().lerp(b, sstep(h - .9, h, y) * .6) : a.clone().lerp(b, sstep(0, .75, u)).lerp(c, sstep(.9, 1, u)).multiplyScalar(.86 + .14 * Math.sin(y * 2.6)); arr.set([x.r, x.g, x.b], q * 3); }
         g.setAttribute('color', new THREE.BufferAttribute(arr, 3)); parts.push(g);
       }
       const l = []; for (let k = 0; k < 75; k++) { const p = k < 34 ? spot(5.5, 11) : spot(10, 34); if (inTube(p.i, 8) && p.d < 18 || atGate(p)) continue; if (W.solids.some(s => Math.hypot(s.p.x - p.x, s.p.z - p.z) < s.r)) continue; const s = rnd(.5, 1.25) * (p.d < 11 ? .85 : 1.1); if (W.coins.some(c => Math.hypot(c.p.x - p.x, c.p.z - p.z) < 2.2 + 3 * s)) continue; l.push({ x: p.x, y: ground(p.x, p.z) - .5, z: p.z, s, ry: rnd(6.28), c: C('#fff').multiplyScalar(rnd(.85, 1.15)) }); W.pipes.push(V3(p.x, ground(p.x, p.z) + H * s * .95, p.z)); }

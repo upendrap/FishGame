@@ -1,6 +1,6 @@
 // Little fish, big sea: controls, rules and the main loop.
 import * as THREE from 'three';
-import { U, SURF, Post, bubbleMat, speckMat, mat } from './shaders.js';
+import { U, SURF, PHONE, Post, bubbleMat, speckMat, mat } from './shaders.js';
 import { build, path, near, tangent, ground, tubeR, TUBE, N, END, LEN, finGeo, clamp, rnd } from './world.js';
 import { Herd } from './herd.js';
 import { pose, ease, rest, show as gestures } from './pose.js';
@@ -40,7 +40,7 @@ function init() {
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.autoClear = true;
   THREE.ColorManagement.enabled = true;
   post = new Post(renderer); scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(T.fov, 1, .15, 150); scene.add(cam); cam.layers.enable(1);
-  W = build(scene); herd = new Herd({ W, pos, vel, look, A, say, bubble, gotCoin, eye: cam.position, waveBack: () => { heroWave = 1.5; }, easy: () => easy, time: () => t });
+  W = build(scene); post.cast = W.cast; herd = new Herd({ W, pos, vel, look, A, say, bubble, gotCoin, eye: cam.position, waveBack: () => { heroWave = 1.5; }, easy: () => easy, time: () => t });
   // your own fins
   const fg = finGeo(), fm = mat({ double: 1, trans: .6, rim: .3, glow: .04 }); fins = new THREE.Group();
   for (const s of [-1, 1]) { const h = new THREE.Group(), f = new THREE.Mesh(fg, fm); f.scale.set(s * .5, .42, .42); h.add(f); h.position.set(s * .62, -.52, -1.02); h.userData.s = s; f.frustumCulled = false; f.layers.set(1); fins.add(h); } cam.add(fins);
@@ -60,6 +60,7 @@ function quality() {
   post.quality(l); W.detail(l, post.lite); resize();
 }
 function resize() {
+  loop.at = 0; // draw again at once, even when paused
   const w = innerWidth || 2, h = innerHeight || 2, d = devicePixelRatio || 1;
   // Ultra and Max draw more pixels than the screen has, then shrink the picture (up to about 8 and 16 million)
   const pr = level > 0 ? Math.min(d * [0, 1.5, 2][level], Math.sqrt([0, 8.3e6, 16.6e6][level] / (w * h))) : Math.min(d, 1.5) * scale;
@@ -224,7 +225,8 @@ function wake() {
   add(W.crab, W.crab.pos.x, W.crab.pos.y, W.crab.pos.z, 4, .8);
   // coins hold leaves aside too, so nothing grows through them
   for (const c of W.coins) if (!c.got && Math.abs(c.p.x - cx) < 44 && Math.abs(c.p.z - cz) < 44) list.push({ x: c.p.x, z: c.p.z, y: c.p.y, r: 3, s: 1, vx: 0, vz: 0, d: (c.p.x - cam.position.x) ** 2 + (c.p.z - cam.position.z) ** 2 });
-  list.sort((a, b) => a.d - b.d); post.wake(d, cx, cz, list);
+  list.sort((a, b) => a.d - b.d);
+  if (PHONE) { let n = 0; for (const m of list) if (n < 8 && m.r !== 3) U.uBlob.value[n++].set(m.x, m.y, m.z, m.d < 0 ? 1.5 : m.r * .55); while (n < 8) U.uBlob.value[n++].set(0, 0, 0, 0); } post.wake(d, cx, cz, list);
 }
 
 // Third person: how far back can the camera go before it meets a rock or the shell wall?
@@ -288,7 +290,11 @@ function step(dt) {
   camera(dt); if (state === 'play') { hud(dt); herd.hud(cam, idx, opt.fisheye); }
 }
 function draw() {
-  wake();
+  wake(); W.lod(cam.position);
+  if (PHONE) { // skip what the haze hides: small things sooner than big ones
+    if (cam.far !== W.far) { cam.far = W.far; cam.updateProjectionMatrix(); }
+    for (const m of W.bits) m.visible = m.boundingSphere.center.distanceTo(cam.position) - m.boundingSphere.radius < (m.userData.small ? W.far * .5 : W.far);
+  }
   const inside = idx > TUBE.a + 6 && idx < TUBE.b - 6 && state !== 'menu' && near(pos).d < 9 ? .25 : 1; draw.s = (draw.s ?? 1) + (inside - (draw.s ?? 1)) * .06;
   post.rt = rtOn(); post.render(scene, cam, { keep: fins.visible || state !== 'play' && state !== 'pause' ? 3 : cam.position.distanceTo(pos) + 1, blur, lines: blur > .5 ? (blur - .5) * 1.1 : 0, shade: draw.s, sketch: opt.sketch, still: opt.calm, fisheye: opt.fisheye, back: tmp.copy(vel).multiplyScalar(.055) });
 }
@@ -306,14 +312,25 @@ function count(now, raw) {
   $('fn').textContent = Math.round(a.length / a.reduce((x, y) => x + y)) + ' fps';
   $('fd').textContent = [`low ${Math.round(1 / b[Math.floor(b.length * .01)])}`, timer.ms ? `GPU ${timer.ms.toFixed(1)} ms` : '', `${post.main.width}×${post.main.height}`, GFX[level] + (rtOn() && !opt.sketch ? ' + RT' : ''), gpuName()].filter(Boolean).join(' · ');
 }
+// Phones aim for 60 fps. Too slow for about a second: shorten the view and thin the grass,
+// then draw fewer pixels. Smooth for a while: sharpen the picture once, and remember if that was too much.
+let good = 0, sharp = true, warm = 0;
+function pace(raw) {
+  if (warm++ < 90 || raw > .3) return; // starting up, or a one-off hiccup
+  if (raw > .0205) { slow += raw * (raw > .034 ? 2 : 1); good = 0; } else { slow = Math.max(0, slow - raw * .6); good += raw; }
+  if (slow > 1.2) { slow = 0; if (scale > .85) { sharp = false; scale = .85; } else if (!W.trimmed) { W.trim(1); return; } else if (scale > .5) scale = Math.max(.5, scale * .84); else return; resize(); }
+  else if (good > 5 && sharp && scale === .85 && !W.trimmed && state === 'play') { good = 0; scale = 1; resize(); }
+}
 // On Auto, drop the resolution a little if this computer struggles
 let slow = 0, last = 0;
+loop.at = 0; // while paused nothing moves, so a few pictures a second are plenty
 function loop(now) {
-  requestAnimationFrame(loop); const raw = (now - last) / 1000; last = now; const dt = Math.min(raw, .05); readPad(); step(dt); timeStart(); draw(); timeEnd(); count(now, raw);
+  requestAnimationFrame(loop); const raw = (now - last) / 1000; last = now; const dt = Math.min(raw, .05); readPad(); step(dt); if (state !== 'pause' || now - loop.at > 120) { loop.at = now; timeStart(); draw(); timeEnd(); } count(now, raw);
+  if (PHONE) { if (!document.hidden && raw < 3) pace(raw); return; }
   if (level === 0 && !document.hidden && raw < 3) { slow = raw > .024 ? slow + raw * (raw > .05 ? 3 : 1) : Math.max(0, slow - raw * .5); if (slow > 2 && scale > .5) { scale = Math.max(.5, scale * .82); slow = 0; if (scale < .7 && !post.lite) { post.lite = true; W.detail(0, true); } resize(); } }
 }
 // For automated checks and for tinkering from the console
-window.littleFish = { winT: () => winT, ground, get herd() { return herd; }, herdMode: () => { mode = 'herd'; play(true); }, count, quality: l => { opt.gfx = l; setOpt(); quality(); }, get post() { return post; }, cam: () => cam, wake, T, step, draw, keys, pos, vel, look, path, play, dash, near, tangent, reset, W: () => W, get s() { return { state, run, coins, secrets, idx, nitro, magnet, blur, END, LEN, scale }; }, warp(i) { pos.copy(path[i]); vel.set(0, 0, 0); const d = tangent(i); look.yaw = look.sy = Math.atan2(-d.x, -d.z); look.pitch = look.sp = Math.asin(d.y); } };
+window.littleFish = { pace, scene: () => scene, winT: () => winT, ground, get herd() { return herd; }, herdMode: () => { mode = 'herd'; play(true); }, count, quality: l => { opt.gfx = l; setOpt(); quality(); }, get post() { return post; }, cam: () => cam, wake, T, step, draw, keys, pos, vel, look, path, play, dash, near, tangent, reset, W: () => W, get s() { return { state, run, coins, secrets, idx, nitro, magnet, blur, END, LEN, scale }; }, warp(i) { pos.copy(path[i]); vel.set(0, 0, 0); const d = tangent(i); look.yaw = look.sy = Math.atan2(-d.x, -d.z); look.pitch = look.sp = Math.asin(d.y); } };
 setTimeout(() => {
   try { init(); setOpt(); show('menu'); if (!location.search.includes('manual')) requestAnimationFrame(n => { last = n; loop(n); }); }
   catch (e) { console.error(e); $('lt').textContent = 'This game needs 3D graphics (WebGL 2), and they could not start here. Try an up-to-date Chrome or Edge.'; $('load').querySelector('h2').textContent = 'The sea would not load'; }

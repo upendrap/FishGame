@@ -3,6 +3,9 @@ import * as THREE from 'three';
 import { Rays } from './rays.js';
 
 export const SURF = 40; // height of the water surface
+// Phones get their own lighter build: simpler shapes, cheaper shading, soft blob shadows and
+// fewer full-screen effects. Everything marked PHONE is off on computers.
+export const PHONE = matchMedia('(pointer: coarse)').matches;
 
 // Uniforms shared by every material
 export const U = {
@@ -14,11 +17,14 @@ export const U = {
   uPlayer: { value: new THREE.Vector3() }, uEye: { value: new THREE.Vector3() }, // the fish, and the camera watching it
   uWake: { value: null }, uWakeY: { value: null }, uWakeO: { value: new THREE.Vector3(0, 0, 90) }, // plants pushed by swimmers (see Post.wake)
   uNoise: { value: null }, uSlope: { value: null },                       // tiling detail texture, made once
-  uSh: { value: null }, uShM: { value: new THREE.Matrix4() }, uShOn: { value: 1 }, uCast: { value: 0 }, uLook: { value: 1 }, // uLook: 1 = full sunlight model, 0 = the flatter light the sketch look is drawn from
+  uSh: { value: null }, uShM: { value: new THREE.Matrix4() }, uShOn: { value: PHONE ? 0 : 1 }, uCast: { value: 0 }, uLook: { value: 1 }, // uLook: 1 = full sunlight model, 0 = the flatter light the sketch look is drawn from
   // sun shadows
+  uFog: { value: PHONE ? .0181 : .0145 }, // phones see a little less far
+  uBlob: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, // phones: swimmers that darken the sand (x, y, z, size)
 };
 
-export const WATER = /* glsl */`
+export const WATER = /* glsl */`${PHONE ? '\n#define PHONE' : ''}
+uniform float uFog;
 uniform float uTime; uniform vec3 uSun; uniform sampler2D uCaus; uniform vec3 uPlayer, uEye;
 #define SURF ${SURF.toFixed(1)}
 vec3 water(vec3 d){
@@ -27,7 +33,7 @@ vec3 water(vec3 d){
   float s=max(dot(d,uSun),0.);
   return c + vec3(.75,.95,.75)*(pow(s,6.)*.22+pow(s,40.)*.5);
 }
-float fogAmt(float dist){ return 1.-exp(-pow(dist*.0145,1.7)); }
+float fogAmt(float dist){ return 1.-exp(-pow(dist*uFog,1.7)); }
 float caustic(vec3 p){
   vec2 q=p.xz+uSun.xz/uSun.y*(SURF-p.y);
   return texture2D(uCaus,q*.045).r;
@@ -39,8 +45,20 @@ uniform sampler2D uSh, uNoise, uSlope; uniform mat4 uShM; uniform float uShOn;
 float lit1(vec3 w,vec2 o){ vec3 s=(uShM*vec4(w,1.)).xyz*.5+.5; vec2 e=abs(s.xy-.5); if(max(e.x,e.y)>.495||s.z>1.) return 1.;
   float l=step(s.z-.0009,texture2D(uSh,s.xy+o).r); return mix(l,1.,smoothstep(.4,.495,max(e.x,e.y))); }
 uniform int uTaps;
+#ifdef PHONE
+uniform vec4 uBlob[8];
+// no shadow map: drifting pools of shade from the canopy, and a soft round shadow under each swimmer
+float lit(vec3 w){ vec2 q=w.xz+uSun.xz/uSun.y*(SURF-w.y); float s=.06+.94*smoothstep(.43,.62,texture2D(uNoise,q*.012+uTime*.0006).r);
+  #ifdef SAND
+    for(int i=0;i<8;i++){ vec4 b=uBlob[i]; if(b.w<=0.) continue; vec3 d=b.xyz-w; float a=dot(d,uSun), r=b.w*(1.+a*.05); s*=1.-.75*smoothstep(r,r*.25,length(d-uSun*a))*step(0.,a)*exp(-a*.05); }
+  #endif
+  return s; }
+#else
 float lit(vec3 w){ if(uShOn<.5) return 1.; float a=6.2832*fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584)))), r=0.;
-  for(int i=0;i<uTaps;i++){ float f=(float(i)+.5)/float(uTaps); r+=lit1(w,vec2(cos(a),sin(a))*sqrt(f)*.0011); a+=2.4; } return r/float(uTaps); }
+  for(int i=0;i<uTaps;i++){ float k=uTaps>8?float((i*7)%uTaps):float(i), f=(k+.5)/float(uTaps), b=a+k*2.4; r+=lit1(w,vec2(cos(b),sin(b))*sqrt(f)*.0011);
+    if(i==13&&uTaps>14&&(r<.01||r>13.99)) return r/14.; } // all in sun or all in shade: only shadow edges need the rest
+  return r/float(uTaps); }
+#endif
 vec4 tri(vec3 p,vec3 n){ vec3 b=pow(abs(n),vec3(4.)); b/=b.x+b.y+b.z; return texture2D(uNoise,p.zy)*b.x+texture2D(uNoise,p.xz)*b.y+texture2D(uNoise,p.xy)*b.z; }
 // slope of the detail texture as a 3D direction; k mixes smooth lumps with pits
 vec3 slope(vec3 p,vec3 n,vec2 k){ vec3 b=pow(abs(n),vec3(4.)); b/=b.x+b.y+b.z;
@@ -121,6 +139,11 @@ void main(){
     // and never between the camera and the fish
     vec3 ce=uEye-uPlayer, cp=uPlayer+ce*clamp(dot(w.xyz-uPlayer,ce)/max(dot(ce,ce),.01),0.,1.);
     vec2 away=w.xz-cp.xz; float dd=length(vec3(away,(w.y-cp.y)*.8)); w.xz+=normalize(away+.001)*max(smoothstep(2.8,0.,dd)*1.7,1.25+wid*.9-dd)*smoothstep(0.,2.,ht); // solid: a leaf never enters the fish
+    #ifdef PHONE
+      { // plants in the way get thinner until they're gone. Cutting holes instead is slow on phone chips.
+        vec3 tf=uPlayer-uEye, tp=w.xyz-uEye; float L=length(tf), D=length(tp);
+        if(L>1.) wid*=1.-smoothstep(.15,.7,max(smoothstep(4.6,2.4,D), smoothstep(.92,.97,dot(tp,tf)/(L*D+1e-4))*smoothstep(L-.6,L-1.6,D))); }
+    #endif
     w.xyz+=side*position.x*wid; w.y-=step(t,.001)*min(1.6,hgt*.3); // roots go well into the sand
     // thick and slightly cupped, like a real strap of seagrass
     vec3 face=cross(side,tang); w.xyz-=face*position.x*position.x*wid*.35; wn=normalize(face+side*position.x*.95);
@@ -146,17 +169,18 @@ uniform float uBump, uSoft, uSpec, uGlow, uRim, uAlpha, uTrans, uCast, uInk, uLo
 // how a shiny surface throws the sun back: small rough -> tight glint, large -> broad sheen
 float glint(float nh,float nv,float nl,float rough){ float a=rough*rough,a2=a*a,d=nh*nh*(a2-1.)+1.; return a2/(3.1416*d*d)/(4.*mix(nl*nv*2.,nl+nv,.5)+.05); }
 void main(){
-  #ifdef GRASS // nibbled edges
+  #if defined(GRASS) && !defined(PHONE) // nibbled edges
     if(abs(vL.x)>.62+.9*texture2D(uNoise,vec2(vL.x*.05+vC.g,vL.y*1.7+vC.r*3.)).r*smoothstep(1.25,.3,vL.y)) discard;
   #endif
-  if(uCast>.5){ gl_FragColor=vec4(1.); return; } // shadow pass only needs the outline
-  #if defined(GRASS) || defined(SWAY)
+  if(uCast>.5&&uCast<1.5){ gl_FragColor=vec4(1.); return; } // shadow pass only needs the outline
+  #if defined(SWAY) || defined(GRASS) && !defined(PHONE)
   { // third person: plants in the lens, or between the camera and the fish, melt away
     vec3 tf=uPlayer-uEye, tp=vW-uEye; float L=length(tf), D=length(tp);
     if(L>1.){ float k=max(smoothstep(4.2,2.2,D), smoothstep(.935,.975,dot(tp,tf)/(L*D+1e-4))*smoothstep(L-.6,L-1.6,D));
       if(k>mix(.5,.06+.9*fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584)))),uLook)) discard; }
   }
   #endif
+  if(uCast>1.5){ gl_FragColor=vec4(1.); return; } // depth-only pass, see Post.render
   vec3 n=normalize(vN); if(!gl_FrontFacing) n=-n;
   vec3 v=vW-cameraPosition; float dist=length(v); v/=dist;
   vec3 alb=vC;
@@ -191,9 +215,14 @@ void main(){
       alb=mix(alb,vec3(.20,.20,.07),smoothstep(.60,.85,g1.r+ty*.16)*.45);            // aged tips and algae
       alb=mix(alb,vec3(.55,.56,.42),smoothstep(.6,.8,g1.b)*.12*smoothstep(.25,.9,ty));
     #else
+    #ifdef PHONE // two reads instead of twelve
+      vec2 pu=tp.xz+tp.y*vec2(.8,.55); vec4 d1=texture2D(uNoise,pu*.42), d2=d1.brga; vec2 ps=texture2D(uSlope,pu*.42).rg;
+      alb*=mix(1.,(.62+.5*d1.r)*(1.10-.30*d1.g),min(uBump*1.6,1.)); n=bump(n,vec3(ps.x,(ps.x+ps.y)*.4,ps.y)*.12*uBump*exp(-dist*.03));
+    #else
       vec4 d1=tri(tp*.55,n), d2=tri(tp*.13,n);
       alb*=mix(1.,(.62+.5*d2.r)*(.72+.5*d1.r)*(1.08-.35*d1.g),min(uBump*1.6,1.));
       n=bump(n,(slope(tp*.55,n,vec2(.10,-.055))+slope(tp*.13,n,vec2(.06,0.)))*uBump*exp(-dist*.03));
+    #endif
     #endif
     #ifdef WAG
       if(vBag<.5){ // overlapping scales on the body, fading out toward the face
@@ -221,7 +250,11 @@ void main(){
   if(uLook>.5){
     // DIFFUSE. Ripples overhead focus sunlight into bright threads and split it very
     // slightly into colours; blue light fills from above, warm light bounces off the sand.
+    #ifdef PHONE
+    vec3 thr=vec3(ca/max(caMul*sh,.001));
+    #else
     vec3 thr=vec3(caustic(vW+vec3(.16,0.,.07)),ca/max(caMul*sh,.001)*step(.001,sh),caustic(vW-vec3(.16,0.,.07)));
+    #endif
     vec3 foc=pow(thr,vec3(1.35))*1.9*caMul*sh; // crisper threads, darker gaps
     vec3 bounce=vec3(.24,.17,.095)*(1.-up)*(.35+.65*sh)*exp(-max(deep-8.,0.)*.004);
     float lam=mix(dif,max(ndl,0.),.35), sheen=1.;
@@ -245,7 +278,7 @@ void main(){
     col+=sun*vec3(1.,.96,.84)*g*str*sh*(.5+3.2*foc.g);
     vec3 rv=reflect(v,n); float win=smoothstep(.45,.9,rv.y), Fs=(.03+.42*pow(1.-nv,5.))*str*sheen;
     col+=mix(water(rv),vec3(.62,1.02,1.12),win)*Fs*(.35+.65*sh)*(.7+.3*up);
-    #ifdef SAND
+    #if defined(SAND) && !defined(PHONE)
       // stray grains that catch the sun as you swim past
       vec2 gc=floor(vW.xz*11.), gf=fract(vW.xz*11.)-.5; float gh=fract(sin(dot(gc,vec2(12.99,78.23)))*43758.5);
       col+=vec3(1.,.95,.8)*step(.955,gh)*smoothstep(.34,.0,length(gf))*pow(.5+.5*sin(gh*900.+dot(v,vec3(23.,11.,19.))*3.+uTime*.6),10.)*sh*(.5+2.5*foc.g)*exp(-dist*.10)*2.2;
@@ -326,7 +359,7 @@ export const surfaceMat = () => new THREE.ShaderMaterial({
     vec3 c=mix(mir,vec3(.42,.86,1.02),win);
     c+=pow(max(dot(rv,uSun),0.),24.)*vec3(.9,.95,.8)+pow(max(dot(rv,uSun),0.),160.)*vec3(5.,4.6,3.6);
     c+=vec3(1.,.97,.82)*shaft(vW.xz,2.2)*(.25+.75*win)*(.4+.6*smoothstep(.9,1.25,h0))*.30*exp(-d*.018)*uLook; // brighter ripples where the beams come in
-    gl_FragColor=vec4(mix(c,water(v),fogAmt(d*.75)),1.-.9*(1.-win)*uLook);
+    gl_FragColor=vec4(mix(c,water(v),fogAmt(d*${PHONE ? '1.' : '.75'})),1.-.9*(1.-win)*uLook);
   }`,
 });
 
@@ -411,7 +444,7 @@ export class Post {
     // Sunlight diffusing through the water: march along each view ray and
     // gather light that came down through the rippling surface.
     this.mRays = pass({ ...U, ...V, uShade: { value: 1 }, uFine: { value: 1 }, uSteps: { value: 22 }, uAoN: { value: 9 } }, `varying vec2 vUv; ${WATER} ${WORLD} uniform float uShade, uFine; ${SHAFT} uniform int uSteps, uAoN; uniform sampler2D uSh; uniform mat4 uShM; uniform float uShOn;
-      float lit1(vec3 w){ if(uShOn<.5) return 1.; vec3 s=(uShM*vec4(w,1.)).xyz*.5+.5; vec2 e=abs(s.xy-.5); float far=smoothstep(.30,.47,max(e.x,e.y)); if(far>=1.) return .42; // past the shadow map: assume average shade, and ease into it, or beams would switch on in mid-water
+      float lit1(vec3 w){ if(uShOn<.5) return ${PHONE ? '.42' : '1.'}; vec3 s=(uShM*vec4(w,1.)).xyz*.5+.5; vec2 e=abs(s.xy-.5); float far=smoothstep(.30,.47,max(e.x,e.y)); if(far>=1.) return .42; // past the shadow map: assume average shade, and ease into it, or beams would switch on in mid-water
         float a=fract(52.9829*fract(dot(gl_FragCoord.xy+w.y*3.7,vec2(.06711,.00584))))*6.28318; vec2 r=vec2(cos(a),sin(a))*.011; // leaves only dim a beam softly, they don't cut it
         return mix(.5*(step(s.z-.0015,texture2D(uSh,s.xy+r).r)+step(s.z-.0015,texture2D(uSh,s.xy-r*.55).r)),.42,far); }
       void main(){
@@ -564,21 +597,24 @@ export class Post {
   sizeRT() { if (!this._rt || !this.W) return; this.tr.size(this.W, this.H, this.level || 0); this.mOut.uniforms.uGIpx.value.set(1 / this.tr.gi.width, 1 / this.tr.gi.height); }
   // 0 = light enough for anything, 1 = Ultra, 2 = Max. Call size() afterwards.
   quality(l) {
-    const max = this.r.capabilities.maxTextureSize, sh = Math.min(max, [2048, 4096, 8192][l]), ca = [512, 1024, 2048][l], an = Math.min([4, 16, 16][l], this.r.capabilities.getMaxAnisotropy());
-    this.aoN = [9, 18, 32][l]; this.aoK = [2, 1.5, 1.5][l]; this.mAO.uniforms.uDirs.value = [4, 6, 8][l]; this.mAO.uniforms.uStep.value = [4, 6, 10][l]; this.conN = [10, 20, 40][l];
-    this.level = l; this.raysK = [2.5, 1.5, 1][l]; U.uTaps.value = [6, 16, 32][l];
-    const m = this.mRays.uniforms; m.uSteps.value = [22, 56, 128][l]; m.uLodB.value = l; this.mOut.uniforms.uBlurN.value = [18, 32, 64][l];
+    const max = this.r.capabilities.maxTextureSize, sh = Math.min(max, [2048, 4096, 4096][l]), ca = [512, 1024, 1024][l], an = Math.min([4, 16, 16][l], this.r.capabilities.getMaxAnisotropy());
+    this.aoN = [9, 18, 32][l]; this.aoK = [2, 2, 2.5][l]; this.mAO.uniforms.uDirs.value = [4, 6, 8][l]; this.mAO.uniforms.uStep.value = [4, 6, 10][l]; this.conN = [10, 20, 40][l];
+    this.level = l; this.raysK = [2.5, 2, 2][l]; this.fineK = [2.5, 1.5, 1][l]; // god rays are blurred anyway; fineK is for the sketch look's shading
+    U.uTaps.value = [6, 16, 32][l];
+    const m = this.mRays.uniforms; this.steps = [22, 40, 56][l]; m.uLodB.value = Math.min(l, 1); this.mOut.uniforms.uBlurN.value = [18, 32, 64][l];
     if (this.shadow.width !== sh) { this.shadow.setSize(sh, sh); this.seen = null; }
     if (this.caus.width !== ca) this.caus.setSize(ca, ca);
     for (const t of [this.caus.texture, this.noise.texture, this.slope.texture]) if (t.anisotropy !== an) { // sharper texture at a shallow angle
       t.anisotropy = an; const h = this.r.properties.get(t).__webglTexture, gl = this.r.getContext(), x = gl.getExtension('EXT_texture_filter_anisotropic'); if (h && x) { this.r.state.bindTexture(gl.TEXTURE_2D, h); gl.texParameterf(gl.TEXTURE_2D, x.TEXTURE_MAX_ANISOTROPY_EXT, an); this.r.state.unbindTexture(); }
     }
-    const ms = l === 2 ? 8 : 4; if (this.main.samples !== ms) { this.main.samples = ms; this.main.dispose(); }
+    if (PHONE) { this.raysK = this.fineK = 4; this.steps = 10; this.noAO = true; this.mOut.uniforms.uBlurN.value = 8; this.caus.setSize(256, 256); }
+    // Max already draws four pixels for each one on screen
+    const ms = PHONE ? 2 : 4; if (this.main.samples !== ms) { this.main.samples = ms; this.main.dispose(); }
   }
   size(w, h) {
     this.main.setSize(w, h); this.ldr.setSize(this.fish ? w : 4, this.fish ? h : 4); this.W = w; this.H = h;
     const q = (t, k) => t.setSize(Math.max(2, w / k | 0), Math.max(2, h / k | 0));
-    const rk = this.raysK || 2.5; q(this.rays, rk); q(this.rays2, rk); q(this.b1, 4); q(this.b2, 4);
+    const rk = (this.fineRays ? this.fineK : this.raysK) || 2.5; q(this.rays, rk); q(this.rays2, rk); q(this.b1, 4); q(this.b2, 4);
     const ak = this.lite ? 2.5 : this.aoK || 2; q(this.ao, ak); q(this.ao2, ak); this.mAO.uniforms.uPx.value.set(1 / w, 1 / h); this.mAO.uniforms.uAsp.value = w / h; this.mOut.uniforms.uAOpx.value.set(1 / this.ao.width, 1 / this.ao.height);
     this.mOut.uniforms.uTexel.value.set(rk / w, rk / h); this.mOut.uniforms.uAsp.value = w / h; this.sizeRT();
   }
@@ -609,7 +645,7 @@ export class Post {
     u.uO.value.set(cx, cz, size); u.uSh.value.set((cx - w.x) / size, (cz - w.z) / size); w.x = cx; w.z = cz;
     const n = u.uN.value = Math.min(movers.length, this.lite ? 36 : N);
     for (let i = 0; i < n; i++) { const m = movers[i]; w.mv[i].set(m.x, m.z, m.r, m.s); w.vl[i].set(m.vx, m.vz, m.y, 0); }
-    const steps = Math.max(1, Math.ceil(dt / .017)); u.uDt.value = dt / steps;
+    const steps = PHONE && dt < .05 ? 1 : Math.max(1, Math.ceil(dt / .017)); u.uDt.value = dt / steps;
     for (let k = 0; k < steps; k++) {
       u.tP.value = w.a.texture; u.tY.value = w.ya.texture; this.go(this.mWake, w.b); this.go(this.mWakeY, w.yb); [w.a, w.b] = [w.b, w.a]; [w.ya, w.yb] = [w.yb, w.ya]; u.uSh.value.set(0, 0);
     }
@@ -618,7 +654,7 @@ export class Post {
   go(m, target) { this.quad.material = m; this.r.setRenderTarget(target); this.r.render(this.sc, this.cam); }
   render(scene, cam, { keep = 3, fisheye, blur, lines, shade, back, sketch, still }) {
     const o = this.mOut.uniforms; o.uKeep.value = keep; o.uSketch.value = sketch ? 1 : 0; U.uLook.value = sketch ? 0 : 1; this.mRays.uniforms.uFine.value = this.lite ? 0 : 1; o.uH.value = Math.min(this.main.height, 1100); o.uBoil.value = still ? 0 : Math.floor(U.uTime.value * 7) % 64; // redrawn 7 times a second, like a flipbook
-    this.go(this.mCaus, this.caus);
+    if (!PHONE || !((this.tick || 0) & 1)) this.go(this.mCaus, this.caus);
     // refreshed every second frame, or at once after a jump
     this.tick = (this.tick || 0) + 1; const jump = !this.seen || this.seen.distanceTo(cam.position) > 8;
     if (U.uShOn.value && (jump || this.tick % (this.level ? 1 : this.lite ? 3 : 2) === 0)) {
@@ -626,16 +662,28 @@ export class Post {
       // the sun's view of the area ahead, snapped to whole texels so shadows don't shimmer
       const s = this.sun, c = new THREE.Vector3(0, 0, -38).applyQuaternion(cam.quaternion).add(cam.position).applyQuaternion(s.quaternion.clone().invert()), k = 120 / this.shadow.width;
       c.x = Math.round(c.x / k) * k; c.y = Math.round(c.y / k) * k; c.applyQuaternion(s.quaternion); s.position.copy(c).addScaledVector(U.uSun.value, 110); s.updateMatrixWorld();
-      U.uCast.value = 1; U.uSh.value = this.blank; this.r.setRenderTarget(this.shadow); this.r.render(scene, s); U.uSh.value = this.shadow.depthTexture; U.uCast.value = 0;
+      U.uCast.value = 1; U.uSh.value = this.blank; this.r.setRenderTarget(this.shadow); this.cast?.(true); this.r.render(scene, s); this.cast?.(false); U.uSh.value = this.shadow.depthTexture; U.uCast.value = 0;
       U.uShM.value.multiplyMatrices(s.projectionMatrix, s.matrixWorldInverse);
     }
-    this.r.setRenderTarget(this.main); this.r.render(scene, cam);
+    this.r.setRenderTarget(this.main);
+    if (!this.level || this.noPre) this.r.render(scene, cam); // Auto and phones: cheap shading, not worth it
+    else {
+      // First only the depth of the plants and reef, then the real picture: the costly shading
+      // (shadows, ripples, glints) then runs once per pixel instead of once per overlapping leaf.
+      const r = this.r, col = r.state.buffers.color, mask = cam.layers.mask, ms = this.main.samples; r.clear(); r.autoClear = false;
+      col.setMask(false); col.setLocked(true); cam.layers.set(3); U.uCast.value = 2; this.main.samples = 0; this.pre = true; // samples 0: don't resolve the half-made picture
+      r.render(scene, cam);
+      this.pre = false; this.main.samples = ms; U.uCast.value = 0; cam.layers.mask = mask; col.setLocked(false); col.setMask(true);
+      r.render(scene, cam); r.autoClear = true;
+    }
     const vp = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     this.view.uInv.value.copy(vp).invert(); this.view.uCam.value.setFromMatrixPosition(cam.matrixWorld);
     // Only forward motion is blurred, never turning, so looking around stays crisp
     this.mOut.uniforms.uPrev.value.copy(vp).multiply(new THREE.Matrix4().makeTranslation(back.x, back.y, back.z));
     this.mOut.uniforms.uBlur.value = blur; this.mOut.uniforms.uLines.value = lines; this.mRays.uniforms.uShade.value = shade;
     const hb = !sketch && !this.noAO; this.mRays.uniforms.uAoN.value = sketch ? this.aoN || 9 : 0; this.mOut.uniforms.uAOn.value = hb ? 1 : 0;
+    if (!sketch !== !this.fineRays) { this.fineRays = !!sketch; if (this.raysK !== this.fineK) this.size(this.W, this.H); }
+    this.mRays.uniforms.uSteps.value = sketch ? 1 : this.steps; // the sketch look only uses the shading stored with the rays
     this.go(this.mRays, this.rays);
     if (!sketch) { const h = this.mHaze.uniforms, e = .0042; h.tA.value = this.rays.texture; h.uD.value.set(e * this.H / this.W, 0); this.go(this.mHaze, this.rays2); h.tA.value = this.rays2.texture; h.uD.value.set(0, e); this.go(this.mHaze, this.rays); }
     if (hb) {
@@ -643,8 +691,8 @@ export class Post {
       const b = this.mAOBlur.uniforms; b.tA.value = this.ao.texture; b.uD.value.set(1 / this.ao.width, 0); this.go(this.mAOBlur, this.ao2); b.tA.value = this.ao2.texture; b.uD.value.set(0, 1 / this.ao.height); this.go(this.mAOBlur, this.ao);
     }
     o.uRT.value = 0; if (this._rt && !sketch) { const t = this.tr.render(vp); o.uRT.value = 1.6; o.tGI.value = t.gi; o.tRF.value = t.rf; }
-    this.go(this.mBright, this.b1);
-    for (let i = 0; i < 2; i++) {
+    if (!sketch) this.go(this.mBright, this.b1);
+    for (let i = 0; i < (sketch ? 0 : PHONE ? 1 : 2); i++) {
       this.mBlur.uniforms.tA.value = this.b1.texture; this.mBlur.uniforms.uD.value.set((1 + i) / this.b1.width, 0); this.go(this.mBlur, this.b2);
       this.mBlur.uniforms.tA.value = this.b2.texture; this.mBlur.uniforms.uD.value.set(0, (1 + i) / this.b1.height); this.go(this.mBlur, this.b1);
     }
