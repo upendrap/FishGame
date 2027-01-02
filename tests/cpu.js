@@ -1,0 +1,2 @@
+// Time spent by the game's own logic, without drawing (ms per frame)
+module.exports = async p => console.log(await p.evaluate(() => { const L = littleFish, o = {}; for (const [n, go] of [['swim', () => L.play(true)], ['herd', () => L.herdMode()]]) { go(); L.warp(330); for (let i = 0; i < 60; i++) L.step(.016); const a = performance.now(); for (let i = 0; i < 600; i++) L.step(.016); o[n] = ((performance.now() - a) / 600).toFixed(3); } return o; }));
