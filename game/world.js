@@ -72,15 +72,16 @@ export function ground(x, z) {
 
 // ---------- characters ----------
 // A cartoon fish, nose pointing to -z
-export function fishGeo(body, belly, fin, stripes, lod = 1) { // lod < 1 makes a lighter fish for the schools
+export function fishGeo(body, belly, fin, stripes, lod = 1, bag) { // lod < 1 makes a lighter fish for the schools
   const A = C(body), B = C(belly), S = C(stripes || body), F = C(fin), hi = lod === 1, q = n => Math.max(4, Math.round(n * lod)), eye = hi ? 20 : 8;
   const H = u => .80 * Math.pow(Math.sin(Math.PI * Math.pow(u, .74)), .68) * (1 - .1 * u) + .15 * sstep(.6, 1, u), D = u => .55 * Math.pow(Math.sin(Math.PI * Math.pow(u, .62)), .6) * (1 - .35 * u) + .05 * sstep(.6, 1, u);
   const g = surf((u, v) => { const a = v * 6.28318, c = Math.cos(a), s = Math.sin(a); return V3(D(u) * Math.sign(c) * Math.pow(Math.abs(c), .9), H(u) * s * (s > 0 ? 1 : .95) + .03 * Math.sin(u * 3), -1.16 + u * 2.3); }, q(60), q(40));
   paint(g, (x, y, z) => { const e = z + .12 * Math.sin(y * 3.5), m = stripes ? Math.max(sstep(.17, .13, Math.abs(e + .3)), sstep(.14, .10, Math.abs(e - .48))) : 0; return A.clone().lerp(B, sstep(.05, -.6, y)).multiplyScalar(1 - .35 * sstep(.3, .8, y)).lerp(S, m); });
   // thin rippled membranes instead of solid fins
   const mem = (root, tip, sweep, nr) => paint(surf((u, v) => { const r = V3(...root(v)), t = V3(...tip(v)), k = hi ? Math.sin(v * nr * 6.28) * .022 * u : 0; const p = r.lerp(t, u * (1 - .05 * Math.abs(Math.sin(v * nr * 3.14)) * u)); p.x += k + Math.sin(u * 2.2 + v * 4) * sweep * u; return p; }, q(8), q(nr * 6)), F), list = [g];
+  const back = v => bag ? .74 + v * .26 : v; // the back fin makes room for a schoolbag
   const fins = [mem(v => [0, (v - .5) * .3, 1.02], v => { const a = (v - .5) * 2.5; return [0, Math.sin(a) * .95, 1.25 + Math.cos(a * 1.1) * .62 - .22 * Math.cos(a * 3)]; }, .06, 7),
-    mem(v => [0, .66 - .42 * v * v, -.45 + v * 1.25], v => [0, 1.12 + .2 * Math.sin(v * 5) - .55 * v * v, -.25 + v * 1.55], .05, 8),
+    mem(v => [0, .66 - .42 * back(v) ** 2, -.45 + back(v) * 1.25], v => [0, 1.12 + .2 * Math.sin(back(v) * 5) - .55 * back(v) ** 2, -.25 + back(v) * 1.55], .05, 8),
     mem(v => [0, -.62 + .25 * v, .15 + v * .65], v => [0, -1.12 + .25 * v, .4 + v * .85], .04, 5)];
   const tag = (g, n) => { g.userData.part = n; return g; };
   for (const s of [-1, 1]) {
@@ -99,6 +100,14 @@ export function fishGeo(body, belly, fin, stripes, lod = 1) { // lod < 1 makes a
   if (hi) { // a smile that sits on the skin
     const skin = (x, y) => { let u = .002; while (u < .5 && (x / D(u)) ** 2 + (y / H(u)) ** 2 > 1) u += .001; return V3(x, y + .03 * Math.sin(u * 3), -1.168 + u * 2.3); };
     list.push(paint(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([-1, -.75, -.5, -.25, 0, .25, .5, .75, 1].map(k => skin(k * .3, -.3 + k * k * .13))), 32, .024, 6), '#6b2412'));
+  }
+  if (bag) { // a schoolbag on its back: pocket facing backwards, a strap round the tummy, a pencil and a lucky charm
+    const main = C(bag), dark = main.clone().multiplyScalar(.62), pale = main.clone().lerp(C('#fff6e0'), .45), put = (g, c) => list.push(tag(paint(g, c), 6));
+    const pad = (w, h, d, x, y, z, k = .5) => warp(new THREE.SphereGeometry(1, 20, 14), v => { for (const a of ['x', 'y', 'z']) v[a] = Math.sign(v[a]) * Math.pow(Math.abs(v[a]), k); v.set(x + v.x * w, y + v.y * h, z + v.z * d); });
+    put(pad(.37, .42, .29, 0, .98, .12), main); put(pad(.39, .17, .32, 0, 1.28, .13), dark); put(pad(.27, .17, .10, 0, .84, .42), pale); put(pad(.28, .045, .11, 0, .985, .43), dark);
+    put(pad(.055, .10, .03, 0, 1.13, .445), '#ffe28a'); put(new THREE.TorusGeometry(.12, .032, 6, 14, Math.PI).translate(0, 1.43, .05), dark);
+    put(new THREE.CylinderGeometry(.04, .04, .42, 7).rotateX(-.15).translate(.2, 1.5, .0), '#ffc53a'); put(new THREE.ConeGeometry(.04, .1, 7).rotateX(-.15).translate(.2, 1.755, -.04), '#3a2a22'); put(new THREE.SphereGeometry(.075, 10, 8).translate(-.36, .78, .43), stripes || '#ffffff');
+    put(surf((u, v) => { const a = v * 6.28318, k = (-.30 + u * .13 + 1.16) / 2.3, e = 1.03 + .035 * Math.sin(u * Math.PI); return V3(D(k) * e * Math.sign(Math.cos(a)) * Math.pow(Math.abs(Math.cos(a)), .9), H(k) * e * Math.sin(a) * (Math.sin(a) > 0 ? 1 : .95) + .03 * Math.sin(k * 3), -.30 + u * .13); }, 4, 36), dark);
   }
   const g2 = join(list), part = new Float32Array(g2.attributes.position.count); let o = 0; for (const f of list) { const n = f.index ? f.index.count : f.attributes.position.count; part.fill(f.userData.part || 0, o, o += n); }
   g2.setAttribute('aPart', new THREE.BufferAttribute(part, 1)); return g2;
@@ -150,7 +159,7 @@ export function build(scene) {
   W.clear = []; const plot = (i, side, d, r) => { const t = tangent(i), q = path[i], p = V3(q.x - t.z * side * d, 0, q.z + t.x * side * d); p.y = ground(p.x, p.z) + .5; W.clear.push({ x: p.x, z: p.z, r }, { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2, r: r * .55 }); return { p, ry: Math.atan2(q.x - p.x, q.z - p.z) }; };
   W.school = plot(44, -1, 12.5, 9); { // faces the spot where you start, with an open yard in between
     const o = path[11], p = W.school.p; W.school.ry = Math.atan2(o.x - p.x, o.z - p.z); for (let k = 0; k <= 4; k++) W.clear.push({ x: mix(o.x, p.x, k / 5), z: mix(o.z, p.z, k / 5), r: 5 + k * .6 }); }
-  W.homes = [['Pip', '#ffd23f', 140, -1], ['Ruby', '#ff5a6e', 330, 1], ['Bubbles', '#4aa8ff', 400, -1], ['Finn', '#58d26a', 608, 1], ['Violet', '#a970ff', 772, -1], ['Dot', '#ff8fd0', 895, 1]].map(([name, color, i, side]) => ({ name, color, i, ...plot(i, side, 11, 5.5) }));
+  W.homes = [['Pip', '#ffd23f', 140, -1, '#2f6fe8'], ['Ruby', '#ff5a6e', 330, 1, '#16b3a3'], ['Bubbles', '#4aa8ff', 400, -1, '#ff8a2a'], ['Finn', '#58d26a', 608, 1, '#d6489a'], ['Violet', '#a970ff', 772, -1, '#ffc21f'], ['Dot', '#ff8fd0', 895, 1, '#3aa655']].map(([name, color, i, side, bag]) => ({ name, color, i, bag, ...plot(i, side, 11, 5.5) }));
   const built = p => W.clear.some(c => Math.hypot(p.x - c.x, p.z - c.z) < c.r + (p.s?.x || 0));
   function scatter(geo, material, list, strip = 45) {
     list = list.filter(p => !built(p));
@@ -441,7 +450,7 @@ export function build(scene) {
       place(join(parts), wall, s); place(join([[-3.4, 1.9, 2.55], [3.4, 1.9, 2.55], [-5.3, 2.6, 1.35], [5.3, 2.6, 1.35]].map(([x, y, z]) => ball(.55, '#ffe28a', x, y, z, 1, 1, .5, 14))), lamp(), s); s.front = at(s, 0, 2.6, 6.5); for (const x of [-4, 0, 4]) W.solids.push({ p: at(s, x, 1, 0), r: 3.1 });
     }
     const km = () => mat({ WAG: 1, double: 1, spec: .8, rim: .3, soft: .6, trans: .6, glow: .08, wag: 12, ink: 1 });
-    W.kids = W.homes.map(h => { const m = new THREE.Mesh(fishGeo(h.color, '#' + C(h.color).lerp(C('#ffffff'), .6).getHexString(), '#' + C(h.color).lerp(C('#ffffff'), .25).getHexString(), '#fffaf0', .6), km()); m.visible = false; m.frustumCulled = false; scene.add(m); return m; });
+    W.kids = W.homes.map(h => { const m = new THREE.Mesh(fishGeo(h.color, '#' + C(h.color).lerp(C('#ffffff'), .6).getHexString(), '#' + C(h.color).lerp(C('#ffffff'), .25).getHexString(), '#fffaf0', .6, h.bag), km()); m.visible = false; m.frustumCulled = false; scene.add(m); return m; });
   }
   W.hero = new THREE.Mesh(fishGeo('#ff7a1a', '#ffc46b', '#ffb02e', '#fffaf0'), mat({ WAG: 1, double: 1, spec: .9, rim: .25, soft: .6, trans: .6, glow: .06, wag: 9 })); scene.add(W.hero);
   return W;

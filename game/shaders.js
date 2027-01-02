@@ -10,6 +10,7 @@ export const U = {
   uTime: { value: 0 },
   uSun: { value: new THREE.Vector3(0.36, 0.78, -0.52).normalize() },
   uCaus: { value: null },
+  uLodB: { value: 0 }, // bigger ripple pictures on higher graphics levels need a softer read
   uPlayer: { value: new THREE.Vector3() }, uEye: { value: new THREE.Vector3() }, // the fish, and the camera watching it
   uWake: { value: null }, uWakeY: { value: null }, uWakeO: { value: new THREE.Vector3(0, 0, 90) }, // plants pushed by swimmers (see Post.wake)
   uNoise: { value: null }, uSlope: { value: null },                       // tiling detail texture, made once
@@ -52,7 +53,7 @@ ${WATER}
 varying vec3 vW, vN, vC; varying vec3 vL;
 uniform float uWag, uH;
 #ifdef WAG
-attribute float aPart; uniform mat3 uFinL, uFinR; uniform float uWink, uThumb, uHold; uniform vec3 uBend; // gestures, see pose.js
+varying float vBag; attribute float aPart; uniform mat3 uFinL, uFinR; uniform float uWink, uThumb, uHold; uniform vec3 uBend; // gestures, see pose.js
 #endif
 uniform sampler2D uWake, uWakeY; uniform vec3 uWakeO;
 // How far a bit of plant at p is being pushed right now: xy = offset, zw = how fast it's moving
@@ -77,7 +78,8 @@ void main(){
     float ph=m[3].x*.7+m[3].z*.4;
     float k=smoothstep(-.7,1.6,p.z);
     p.y+=sin(uTime*uWag*.55+ph)*max(abs(p.x)-.5,0.)*.45*(1.-uHold); // paddling side fins
-    if(aPart>.5){
+    vBag=step(5.5,aPart);
+    if(aPart>.5&&aPart<5.5){
       if(aPart<1.5){ vec3 o=vec3(-.47,-.2,-.05); p=o+uFinL*(p-o); n=uFinL*n; }
       else if(aPart<2.5){ vec3 o=vec3(.47,-.2,-.05); vec3 q=p-o; p=o+uFinR*q+uBend*dot(q,q); n=uFinR*n; }
       else if(aPart<3.5){ vec3 o=vec3(.36,.2,-.72); p=o+(p-o)*mix(1.,.72,uWink); } // the winking eye tucks in …
@@ -137,6 +139,9 @@ const FRAG = /* glsl */`
 ${WATER}
 varying vec3 vW, vN, vC; varying vec3 vL;
 ${DETAIL}
+#ifdef WAG
+varying float vBag; // schoolbags are cloth: no scales or fin rays
+#endif
 uniform float uBump, uSoft, uSpec, uGlow, uRim, uAlpha, uTrans, uCast, uInk, uLook;
 // how a shiny surface throws the sun back: small rough -> tight glint, large -> broad sheen
 float glint(float nh,float nv,float nl,float rough){ float a=rough*rough,a2=a*a,d=nh*nh*(a2-1.)+1.; return a2/(3.1416*d*d)/(4.*mix(nl*nv*2.,nl+nv,.5)+.05); }
@@ -191,12 +196,12 @@ void main(){
       n=bump(n,(slope(tp*.55,n,vec2(.10,-.055))+slope(tp*.13,n,vec2(.06,0.)))*uBump*exp(-dist*.03));
     #endif
     #ifdef WAG
-      // overlapping scales on the body, fading out toward the face
+      if(vBag<.5){ // overlapping scales on the body, fading out toward the face
       vec2 q=vL.zy*vec2(11.,13.); q.x+=step(1.,mod(q.y,2.))*.5; vec2 f=fract(q)-vec2(.35,.5);
       float sc=smoothstep(.62,.38,length(f)), body=step(length(vL/vec3(.68,.92,1.22)),1.03)*smoothstep(-.42,-.1,vL.z)*exp(-dist*.06);
       alb*=mix(1.,.72+.36*sc,body);
       alb+=body*sc*.10*pow(1.-abs(dot(n,-v)),1.5)*(.5+.5*cos(6.3*(dot(n,-v)+vec3(0.,.33,.67))));
-      alb*=mix(.82+.18*sin(atan(vL.y,vL.z-.6)*46.),1.,step(length(vL/vec3(.68,.92,1.22)),1.08)); // fin rays
+      alb*=mix(.82+.18*sin(atan(vL.y,vL.z-.6)*46.),1.,step(length(vL/vec3(.68,.92,1.22)),1.08)); } // fin rays
     #endif
   #endif
   alb=max(alb,0.);
@@ -302,11 +307,14 @@ export const domeMat = () => new THREE.ShaderMaterial({
   fragmentShader: `${WATER} varying vec3 vD; void main(){ gl_FragColor=vec4(water(normalize(vD)),1.); }`,
 });
 
+// Where broad sun shafts enter the sea: shared by the beams and the surface, so they line up.
+// blur softens the edge of the shaft
+const SHAFT = `uniform float uLodB; float shaft(vec2 q,float blur){ return smoothstep(.235-blur*.03,.36+blur*.05,textureLod(uCaus,q*.0068+vec2(.31,.07)+uTime*.0011,3.6+blur+uLodB).r); }`;
 // The rippling surface, seen from below
 export const surfaceMat = () => new THREE.ShaderMaterial({
   side: THREE.DoubleSide, uniforms: { ...U },
   vertexShader: `varying vec3 vW; void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
-  fragmentShader: `${WATER} varying vec3 vW; uniform sampler2D uNoise; uniform float uLook;
+  fragmentShader: `${WATER} varying vec3 vW; uniform sampler2D uNoise; uniform float uLook; ${SHAFT}
   float hg(vec2 p){ return texture2D(uNoise,p*.011+uTime*.006).r*1.5+texture2D(uNoise,p.yx*.034-uTime*.011).r*.5+texture2D(uNoise,p*.1+uTime*.02).r*.1; }
   void main(){
     vec3 v=vW-cameraPosition; float d=length(v); v/=d;
@@ -317,6 +325,7 @@ export const surfaceMat = () => new THREE.ShaderMaterial({
     vec3 mir=water(reflect(v,-n))*1.25+vec3(.0,.05,.07);
     vec3 c=mix(mir,vec3(.42,.86,1.02),win);
     c+=pow(max(dot(rv,uSun),0.),24.)*vec3(.9,.95,.8)+pow(max(dot(rv,uSun),0.),160.)*vec3(5.,4.6,3.6);
+    c+=vec3(1.,.97,.82)*shaft(vW.xz,2.2)*(.25+.75*win)*(.4+.6*smoothstep(.9,1.25,h0))*.30*exp(-d*.018)*uLook; // brighter ripples where the beams come in
     gl_FragColor=vec4(mix(c,water(v),fogAmt(d*.75)),1.-.9*(1.-win)*uLook);
   }`,
 });
@@ -371,6 +380,7 @@ export class Post {
     this.main = new THREE.WebGLRenderTarget(4, 4, { ...H, samples: 4 });
     this.main.depthTexture = new THREE.DepthTexture(4, 4);
     this.rays = new THREE.WebGLRenderTarget(4, 4, { ...H, depthBuffer: false });
+    this.rays2 = this.rays.clone();
     this.ao = new THREE.WebGLRenderTarget(4, 4, { ...H, depthBuffer: false }); this.ao2 = this.ao.clone();
     this.b1 = new THREE.WebGLRenderTarget(4, 4, { ...H, depthBuffer: false });
     this.b2 = new THREE.WebGLRenderTarget(4, 4, { ...H, depthBuffer: false });
@@ -400,8 +410,10 @@ export class Post {
     this.WORLD = WORLD;
     // Sunlight diffusing through the water: march along each view ray and
     // gather light that came down through the rippling surface.
-    this.mRays = pass({ ...U, ...V, uShade: { value: 1 }, uFine: { value: 1 }, uSteps: { value: 22 }, uAoN: { value: 9 }, uLodB: { value: 0 } }, `varying vec2 vUv; ${WATER} ${WORLD} uniform float uShade, uFine, uLodB; uniform int uSteps, uAoN; uniform sampler2D uSh; uniform mat4 uShM; uniform float uShOn;
-      float lit1(vec3 w){ if(uShOn<.5) return 1.; vec3 s=(uShM*vec4(w,1.)).xyz*.5+.5; vec2 e=abs(s.xy-.5); return max(e.x,e.y)>.49?1.:step(s.z-.0015,texture2D(uSh,s.xy).r); }
+    this.mRays = pass({ ...U, ...V, uShade: { value: 1 }, uFine: { value: 1 }, uSteps: { value: 22 }, uAoN: { value: 9 } }, `varying vec2 vUv; ${WATER} ${WORLD} uniform float uShade, uFine; ${SHAFT} uniform int uSteps, uAoN; uniform sampler2D uSh; uniform mat4 uShM; uniform float uShOn;
+      float lit1(vec3 w){ if(uShOn<.5) return 1.; vec3 s=(uShM*vec4(w,1.)).xyz*.5+.5; vec2 e=abs(s.xy-.5); float far=smoothstep(.30,.47,max(e.x,e.y)); if(far>=1.) return .42; // past the shadow map: assume average shade, and ease into it, or beams would switch on in mid-water
+        float a=fract(52.9829*fract(dot(gl_FragCoord.xy+w.y*3.7,vec2(.06711,.00584))))*6.28318; vec2 r=vec2(cos(a),sin(a))*.011; // leaves only dim a beam softly, they don't cut it
+        return mix(.5*(step(s.z-.0015,texture2D(uSh,s.xy+r).r)+step(s.z-.0015,texture2D(uSh,s.xy-r*.55).r)),.42,far); }
       void main(){
         vec3 e=world(vUv,texture2D(tD,vUv).r), d=e-uCam; float L=length(d); d/=L; L=min(L,85.);
         if(d.y>0.) L=min(L,(SURF-uCam.y)/max(d.y,.001));
@@ -409,22 +421,26 @@ export class Post {
         float st=L/float(uSteps); vec3 a=vec3(0.);
         for(int i=0;i<uSteps;i++){ float t=(float(i)+j)*st; vec3 p=uCam+d*t;
           vec2 q=p.xz+uSun.xz/uSun.y*(SURF-p.y);
-          float c=textureLod(uCaus,q*.0105+.13,3.+uLodB).r;
+          float deep=SURF-p.y, wide=1.-exp(-deep*.055); // 0 at the surface … 1 far down: beams spread out and lose their edges
+          float c=textureLod(uCaus,q*.0105+.13,3.+wide*1.5+uLodB).r;
           c=smoothstep(.20,.56,c);
           // god rays: a few broad, sharp-edged shafts with dark water between them, drifting slowly
-          float g=smoothstep(.235,.36,textureLod(uCaus,q*.0068+vec2(.31,.07)+uTime*.0011,3.6+uLodB).r);
+          float g=mix(shaft(q,.45+wide*.9),.26,wide*.25)*smoothstep(-1.,7.,deep); // gathers just under the surface, so there's no hard lid
           // thin bright rays inside the broad beams
-          if(uFine>.5) c=c*c*1.05+smoothstep(.24,.62,textureLod(uCaus,q*.027+.41,2.+uLodB).r)*(.12+c)*.95;
+          if(uFine>.5) c=c*c*1.05+smoothstep(.24,.62,textureLod(uCaus,q*.027+.41,2.+uLodB).r)*(.12+c)*.95*(1.-wide*.8);
           c=c*.14+g*(.55+c)*1.5;
-          a+=c*(.10+.90*lit1(p))*exp(-(SURF-p.y)*.030)*exp(-t*.017)*smoothstep(0.,9.,t)*mix(vec3(.34,.80,1.),vec3(1.,.98,.82),exp(-(SURF-p.y)*.055)); // golden near the surface, blue below
+          a+=c*(.38+.62*lit1(p))*exp(-deep*.024)*exp(-t*.017)*smoothstep(0.,9.,t)*mix(vec3(.34,.80,1.),vec3(1.,.98,.82),exp(-(SURF-p.y)*.055)); // golden near the surface, blue below
         }
-        a*=st; float mu=max(dot(d,uSun),0.), ph=.36+1.25*pow(mu,3.)+1.3*pow(mu,14.); // water scatters light mostly forward, so beams blaze toward the sun
+        a*=st; float mu=max(dot(d,uSun),0.), ph=.40+.75*pow(mu,3.)+.45*pow(mu,12.); // water scatters light mostly forward, so beams blaze toward the sun
         
         // simple contact shade for the sketch look only (stored in alpha); the normal look uses mAO
         float ao=0.; vec3 n=normalize(cross(dFdx(e),dFdy(e))); if(dot(n,d)>0.) n=-n; float D=length(e-uCam);
         if(D<60.&&D>2.5){ float r=.55/D; for(int i=0;i<uAoN;i++){ float k=(float(i)+j)/float(uAoN), t=j*6.283+float(i)*2.4; vec2 s=vUv+vec2(cos(t)*.62,sin(t))*r*(.15+k)*1.6;
           vec3 q=world(s,texture2D(tD,s).r)-e; float l=length(q); ao+=max(0.,dot(n,q)/(l+.01)-.12)*smoothstep(3.2,.4,l); } ao=min(ao/max(float(uAoN),1.)*1.9,.75)*exp(-D*.03); }
-        gl_FragColor=vec4(a*ph*.125*uShade,1.-ao); }`);
+        gl_FragColor=vec4(a*ph*.118*uShade,1.-ao); }`);
+    // Water scatters light sideways, so the beams are blurred, but never across the edge of something nearer
+    this.mHaze = pass({ tA: { value: null }, tD: V.tD, uD: { value: new THREE.Vector2() } }, `varying vec2 vUv; uniform sampler2D tA,tD; uniform vec2 uD; float lin(vec2 u){ return 1./max(1.-texture2D(tD,u).r,1e-5); }
+      void main(){ vec4 c=texture2D(tA,vUv); float z=log(lin(vUv)), w=1.; vec3 s=c.rgb; for(int i=-6;i<=6;i++){ if(i==0) continue; vec2 u=vUv+uD*float(i); float k=exp(-float(i*i)*.055-abs(log(lin(u))-z)*1.6); s+=texture2D(tA,u).rgb*k; w+=k; } gl_FragColor=vec4(s/w,c.a); }`);
 
     // HBAO: from each point, look along the surface in several directions and find how high
     // the surroundings rise above it. Deep creases and the feet of things see less of the
@@ -562,7 +578,7 @@ export class Post {
   size(w, h) {
     this.main.setSize(w, h); this.ldr.setSize(this.fish ? w : 4, this.fish ? h : 4); this.W = w; this.H = h;
     const q = (t, k) => t.setSize(Math.max(2, w / k | 0), Math.max(2, h / k | 0));
-    const rk = this.raysK || 2.5; q(this.rays, rk); q(this.b1, 4); q(this.b2, 4);
+    const rk = this.raysK || 2.5; q(this.rays, rk); q(this.rays2, rk); q(this.b1, 4); q(this.b2, 4);
     const ak = this.lite ? 2.5 : this.aoK || 2; q(this.ao, ak); q(this.ao2, ak); this.mAO.uniforms.uPx.value.set(1 / w, 1 / h); this.mAO.uniforms.uAsp.value = w / h; this.mOut.uniforms.uAOpx.value.set(1 / this.ao.width, 1 / this.ao.height);
     this.mOut.uniforms.uTexel.value.set(rk / w, rk / h); this.mOut.uniforms.uAsp.value = w / h; this.sizeRT();
   }
@@ -621,6 +637,7 @@ export class Post {
     this.mOut.uniforms.uBlur.value = blur; this.mOut.uniforms.uLines.value = lines; this.mRays.uniforms.uShade.value = shade;
     const hb = !sketch && !this.noAO; this.mRays.uniforms.uAoN.value = sketch ? this.aoN || 9 : 0; this.mOut.uniforms.uAOn.value = hb ? 1 : 0;
     this.go(this.mRays, this.rays);
+    if (!sketch) { const h = this.mHaze.uniforms, e = .0042; h.tA.value = this.rays.texture; h.uD.value.set(e * this.H / this.W, 0); this.go(this.mHaze, this.rays2); h.tA.value = this.rays2.texture; h.uD.value.set(0, e); this.go(this.mHaze, this.rays); }
     if (hb) {
       this.mAO.uniforms.uVP.value.copy(vp); this.mAO.uniforms.uCon.value = this.noCon ? 0 : this.lite ? 6 : this.conN || 10; this.mAO.uniforms.uProj.value = cam.projectionMatrix.elements[5] * .5; this.go(this.mAO, this.ao);
       const b = this.mAOBlur.uniforms; b.tA.value = this.ao.texture; b.uD.value.set(1 / this.ao.width, 0); this.go(this.mAOBlur, this.ao2); b.tA.value = this.ao2.texture; b.uD.value.set(0, 1 / this.ao.height); this.go(this.mAOBlur, this.ao);
